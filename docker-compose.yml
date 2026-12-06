@@ -1,0 +1,16 @@
+services:
+  playframe:
+    build: .
+    image: playframe:latest
+    ports:
+      - "3000:3000"
+    environment:
+      EMBED_SECRET: ${EMBED_SECRET:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      SEED_DEMO: ${SEED_DEMO:-true}
+    volumes:
+      - playframe-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  playframe-data:
