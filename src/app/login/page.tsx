@@ -3,12 +3,13 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { LogoMark } from "@/components/icons";
+import { countUsers } from "@/lib/db";
 import {
   SESSION_COOKIE,
-  authConfig,
   safeNext,
   verifySessionToken,
 } from "@/lib/auth";
+import { getUser } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -21,20 +22,30 @@ type LoginSearchParams = {
   next?: string;
 };
 
+const ERROR_MESSAGES: Record<string, string> = {
+  "1": "Wrong username or password.",
+};
+
 export default async function LoginPage({
   searchParams,
 }: {
   searchParams: Promise<LoginSearchParams>;
 }) {
-  const config = authConfig();
-  if (!config.enabled) redirect("/");
+  if ((await countUsers()) === 0) {
+    const params = await searchParams;
+    redirect(`/signup?next=${encodeURIComponent(safeNext(params.next))}`);
+  }
 
   const params = await searchParams;
   const next = safeNext(params.next);
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (token && verifySessionToken(token).ok) redirect(next);
+  const session = verifySessionToken(token);
+  if (session.ok) {
+    const user = await getUser(session.user.id);
+    if (user) redirect(next);
+  }
 
-  const failed = params.error === "1";
+  const failed = params.error ? ERROR_MESSAGES[params.error] ?? ERROR_MESSAGES["1"] : null;
 
   return (
     <div className="grid min-h-dvh place-items-center px-5 py-12">
@@ -47,7 +58,7 @@ export default async function LoginPage({
         <div className="mt-7 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-6 shadow-2xl shadow-black/40 sm:p-7">
           <h1 className="text-xl font-semibold tracking-tight text-mist-50">Sign in</h1>
           <p className="mt-1.5 text-xs leading-relaxed text-mist-500">
-            Use the admin account for this Playframe instance.
+            Use your Playframe account to manage the library.
           </p>
 
           {failed ? (
@@ -55,7 +66,7 @@ export default async function LoginPage({
               role="alert"
               className="mt-4 rounded-lg border border-red-400/20 bg-red-400/[0.08] px-3 py-2 text-xs text-red-200"
             >
-              Wrong username or password.
+              {failed}
             </p>
           ) : null}
 
@@ -72,7 +83,6 @@ export default async function LoginPage({
                 autoComplete="username"
                 spellCheck={false}
                 autoCapitalize="none"
-                placeholder={config.username}
                 className="h-10 w-full rounded-lg border border-white/10 bg-ink-950/70 px-3 text-sm text-mist-100 outline-none transition placeholder:text-mist-500/60 focus:border-signal/60 focus:ring-2 focus:ring-signal/20"
               />
             </label>
@@ -97,8 +107,11 @@ export default async function LoginPage({
           </form>
         </div>
 
-        <p className="mt-4 text-center text-[11px] leading-relaxed text-mist-500">
-          Embed links stay public. Only the dashboard and management API need an account.
+        <p className="mt-4 text-center text-[11px] text-mist-500">
+          No account yet?{" "}
+          <Link href="/signup" className="text-mist-300 underline-offset-2 hover:text-mist-100 hover:underline">
+            Create one
+          </Link>
         </p>
       </main>
     </div>

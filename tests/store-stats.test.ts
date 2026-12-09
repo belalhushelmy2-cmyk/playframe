@@ -12,6 +12,7 @@ const now = Date.now();
 function video(id: string, title = id): Video {
   return {
     id,
+    ownerId: "",
     youtubeId: "aqz-KE-bpKQ",
     title,
     author: "Test",

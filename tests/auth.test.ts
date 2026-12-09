@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   SESSION_TTL_SECONDS,
-  authConfig,
   createSessionToken,
   safeNext,
-  verifyCredentials,
   verifySessionToken,
 } from "../src/lib/auth";
 
@@ -21,19 +19,25 @@ afterEach(() => {
 
 describe("session tokens", () => {
   it("round-trips a valid session", () => {
-    const token = createSessionToken("admin", { secret: SECRET, now: NOW });
+    const token = createSessionToken(
+      { id: "user-1", username: "belal", role: "admin" },
+      { secret: SECRET, now: NOW },
+    );
     expect(verifySessionToken(token, { secret: SECRET, now: NOW })).toEqual({
       ok: true,
-      subject: "admin",
+      user: { id: "user-1", username: "belal", role: "admin" },
       expiresAt: NOW_SECONDS + SESSION_TTL_SECONDS,
     });
   });
 
   it("rejects tampered payloads and signatures", () => {
-    const token = createSessionToken("admin", { secret: SECRET, now: NOW });
+    const token = createSessionToken(
+      { id: "user-1", username: "belal", role: "member" },
+      { secret: SECRET, now: NOW },
+    );
     const [version, body, signature] = token.split(".");
     const tamperedBody = Buffer.from(
-      JSON.stringify({ sub: "attacker", iat: NOW_SECONDS, exp: NOW_SECONDS + 60 }),
+      JSON.stringify({ sub: "user-2", name: "other", role: "admin", iat: NOW_SECONDS, exp: NOW_SECONDS + 60 }),
     ).toString("base64url");
 
     expect(verifySessionToken(`${version}.${tamperedBody}.${signature}`, { secret: SECRET, now: NOW }).ok).toBe(
@@ -54,7 +58,10 @@ describe("session tokens", () => {
   });
 
   it("rejects expired sessions", () => {
-    const token = createSessionToken("admin", { secret: SECRET, ttlSeconds: 60, now: NOW });
+    const token = createSessionToken(
+      { id: "user-1", username: "belal", role: "member" },
+      { secret: SECRET, ttlSeconds: 60, now: NOW },
+    );
     expect(verifySessionToken(token, { secret: SECRET, now: NOW + 61_000 })).toEqual({
       ok: false,
       reason: "expired",
@@ -62,29 +69,11 @@ describe("session tokens", () => {
   });
 
   it("rejects sessions signed with another secret", () => {
-    const token = createSessionToken("admin", { secret: SECRET, now: NOW });
+    const token = createSessionToken(
+      { id: "user-1", username: "belal", role: "member" },
+      { secret: SECRET, now: NOW },
+    );
     expect(verifySessionToken(token, { secret: "another-secret", now: NOW }).ok).toBe(false);
-  });
-});
-
-describe("credentials", () => {
-  it("accepts the configured account only", () => {
-    process.env.ADMIN_PASSWORD = "correct horse battery staple";
-    process.env.ADMIN_USER = "owner";
-
-    expect(verifyCredentials("owner", "correct horse battery staple")).toBe(true);
-    expect(verifyCredentials("admin", "correct horse battery staple")).toBe(false);
-    expect(verifyCredentials("owner", "wrong")).toBe(false);
-  });
-
-  it("disables login when no password is configured", () => {
-    expect(authConfig().enabled).toBe(false);
-    expect(verifyCredentials("admin", "")).toBe(false);
-  });
-
-  it("defaults the username to admin", () => {
-    process.env.ADMIN_PASSWORD = "secret";
-    expect(authConfig().username).toBe("admin");
   });
 });
 
@@ -99,6 +88,7 @@ describe("safeNext", () => {
     expect(safeNext("//evil.example")).toBe("/");
     expect(safeNext("/\\evil.example")).toBe("/");
     expect(safeNext("/login?next=/videos")).toBe("/");
+    expect(safeNext("/signup?next=/videos")).toBe("/");
     expect(safeNext(undefined)).toBe("/");
   });
 });

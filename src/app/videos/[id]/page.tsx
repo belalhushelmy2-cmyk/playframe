@@ -17,6 +17,7 @@ import { EmbedPlayer } from "@/components/player/embed-player";
 import { SettingsForm } from "@/components/settings-form";
 import { SiteFooter, SiteHeader } from "@/components/site-header";
 import { getVideo, getVideoStats } from "@/lib/db";
+import { requireUser } from "@/lib/session";
 import { aspectInfo, formatDate, formatTime } from "@/lib/video";
 import { youtubeWatchUrl } from "@/lib/youtube";
 
@@ -32,15 +33,16 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function VideoPage({ params }: PageProps) {
   const { id } = await params;
+  const user = await requireUser(`/videos/${id}`);
   const video = await getVideo(id);
-  if (!video) notFound();
+  if (!video || video.ownerId !== user.id) notFound();
 
   const stats = await getVideoStats(video.id, 30);
   const info = aspectInfo(video.aspect);
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <SiteHeader />
+      <SiteHeader user={user} />
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-5 pb-20 pt-7">
         <Link

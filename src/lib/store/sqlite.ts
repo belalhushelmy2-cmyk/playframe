@@ -1,6 +1,7 @@
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { dataDir } from "../paths";
+import { UsernameTakenError, type User } from "../user";
 import {
   DEFAULT_ACCENT,
   isAspect,
@@ -11,6 +12,8 @@ import {
 import { youtubeThumbnail } from "../youtube";
 import { newId, seedVideo } from "./docs";
 import type {
+  CreateUserInput,
+  CreateVideoInput,
   OverviewStats,
   Store,
   TrackEventInput,
@@ -22,6 +25,7 @@ type Row = Record<string, unknown>;
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS videos (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT '',
     youtube_id TEXT NOT NULL,
     title TEXT NOT NULL,
     author TEXT NOT NULL DEFAULT '',
@@ -53,9 +57,27 @@ const SCHEMA = `
   CREATE INDEX IF NOT EXISTS events_created_idx ON events (created_at);
   CREATE UNIQUE INDEX IF NOT EXISTS events_milestone_unique_idx
     ON events (video_id, session, type, value);
+
+  CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'member',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE UNIQUE INDEX IF NOT EXISTS users_username_unique_idx ON users (lower(username));
 `;
 
 const globalForDb = globalThis as unknown as { __playframeDb?: DatabaseSync };
+
+function ensureColumns(database: DatabaseSync): void {
+  const columns = database.prepare("PRAGMA table_info(videos)").all() as Row[];
+  const names = new Set(columns.map((row) => String(row.name)));
+  if (!names.has("owner_id")) {
+    database.exec("ALTER TABLE videos ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''");
+  }
+}
 
 function db(): DatabaseSync {
   if (globalForDb.__playframeDb) return globalForDb.__playframeDb;
@@ -65,6 +87,7 @@ function db(): DatabaseSync {
   database.exec("PRAGMA foreign_keys = ON;");
   database.exec("PRAGMA busy_timeout = 5000;");
   database.exec(SCHEMA);
+  ensureColumns(database);
   seed(database);
   globalForDb.__playframeDb = database;
   return database;
@@ -89,6 +112,7 @@ function mapVideo(row: Row): Video {
   const youtubeId = String(row.youtube_id ?? "");
   return {
     id: String(row.id ?? ""),
+    ownerId: String(row.owner_id ?? ""),
     youtubeId,
     title: String(row.title ?? ""),
     author: String(row.author ?? ""),
@@ -110,23 +134,34 @@ function mapVideo(row: Row): Video {
   };
 }
 
-function listVideosSync(): Video[] {
-  return db().prepare("SELECT * FROM videos ORDER BY created_at DESC").all().map((row) => mapVideo(row as Row));
+function listVideosSync(ownerId?: string): Video[] {
+  const rows = ownerId
+    ? db().prepare("SELECT * FROM videos WHERE owner_id = ? ORDER BY created_at DESC").all(ownerId)
+    : db().prepare("SELECT * FROM videos ORDER BY created_at DESC").all();
+  return rows.map((row) => mapVideo(row as Row));
 }
 
-function listVideosWithStatsSync(days = 30): VideoWithStats[] {
+function listVideosWithStatsSync(days = 30, ownerId?: string): VideoWithStats[] {
   const cutoff = cutoffIso(days);
-  const rows = db()
-    .prepare(
-      `SELECT v.*,
+  const query = ownerId
+    ? `SELECT v.*,
         (SELECT COUNT(*) FROM events e
           WHERE e.video_id = v.id AND e.type = 'play' AND e.created_at >= ?) AS plays,
         (SELECT COUNT(DISTINCT e.session) FROM events e
           WHERE e.video_id = v.id AND e.type = 'play' AND e.created_at >= ?) AS viewers
        FROM videos v
-       ORDER BY v.created_at DESC`,
-    )
-    .all(cutoff, cutoff) as Row[];
+       WHERE v.owner_id = ?
+       ORDER BY v.created_at DESC`
+    : `SELECT v.*,
+        (SELECT COUNT(*) FROM events e
+          WHERE e.video_id = v.id AND e.type = 'play' AND e.created_at >= ?) AS plays,
+        (SELECT COUNT(DISTINCT e.session) FROM events e
+          WHERE e.video_id = v.id AND e.type = 'play' AND e.created_at >= ?) AS viewers
+       FROM videos v
+       ORDER BY v.created_at DESC`;
+  const rows = (ownerId
+    ? db().prepare(query).all(cutoff, cutoff, ownerId)
+    : db().prepare(query).all(cutoff, cutoff)) as Row[];
 
   return rows.map((row) => ({
     ...mapVideo(row),
@@ -141,16 +176,20 @@ function getVideoSync(id: string): Video | null {
   return row ? mapVideo(row) : null;
 }
 
-function findVideoByYoutubeIdSync(youtubeId: string): Video | null {
-  const row = db().prepare("SELECT * FROM videos WHERE youtube_id = ? LIMIT 1").get(youtubeId) as Row | undefined;
+function findVideoByYoutubeIdSync(youtubeId: string, ownerId?: string): Video | null {
+  const query = ownerId
+    ? "SELECT * FROM videos WHERE youtube_id = ? AND owner_id = ? LIMIT 1"
+    : "SELECT * FROM videos WHERE youtube_id = ? LIMIT 1";
+  const params = ownerId ? [youtubeId, ownerId] : [youtubeId];
+  const row = db().prepare(query).get(...params) as Row | undefined;
   return row ? mapVideo(row) : null;
 }
 
-function createVideoSync(input: { youtubeId: string; title: string; author: string }): Video {
+function createVideoSync(input: CreateVideoInput): Video {
   const database = db();
   const statement = database.prepare(
-    `INSERT INTO videos (id, youtube_id, title, author, poster, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO videos (id, owner_id, youtube_id, title, author, poster, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -158,6 +197,7 @@ function createVideoSync(input: { youtubeId: string; title: string; author: stri
     try {
       statement.run(
         id,
+        input.ownerId,
         input.youtubeId,
         input.title,
         input.author,
@@ -346,38 +386,80 @@ function getVideoStatsSync(videoId: string, days = 30): VideoStats {
   };
 }
 
-function getOverviewStatsSync(days = 30): OverviewStats {
+function getOverviewStatsSync(days = 30, ownerId?: string): OverviewStats {
   const database = db();
   const cutoff = cutoffIso(days);
 
-  const videos = Number(
-    (database.prepare("SELECT COUNT(*) AS count FROM videos").get() as Row | undefined)?.count ?? 0,
-  );
+  const videoCountQuery = ownerId
+    ? "SELECT COUNT(*) AS count FROM videos WHERE owner_id = ?"
+    : "SELECT COUNT(*) AS count FROM videos";
+  const videoCountRow = (ownerId
+    ? database.prepare(videoCountQuery).get(ownerId)
+    : database.prepare(videoCountQuery).get()) as Row | undefined;
+  const videos = Number(videoCountRow?.count ?? 0);
+
   const plays = Number(
-    (
-      database
-        .prepare("SELECT COUNT(*) AS count FROM events WHERE type = 'play' AND created_at >= ?")
-        .get(cutoff) as Row | undefined
-    )?.count ?? 0,
+    ownerId
+      ? (
+          database
+            .prepare(
+              `SELECT COUNT(*) AS count FROM events e
+               WHERE e.type = 'play' AND e.created_at >= ?
+                 AND e.video_id IN (SELECT id FROM videos WHERE owner_id = ?)`,
+            )
+            .get(cutoff, ownerId) as Row | undefined
+        )?.count ?? 0
+      : (
+          database
+            .prepare("SELECT COUNT(*) AS count FROM events WHERE type = 'play' AND created_at >= ?")
+            .get(cutoff) as Row | undefined
+        )?.count ?? 0,
   );
+
   const viewers = Number(
-    (
-      database
-        .prepare("SELECT COUNT(DISTINCT session) AS count FROM events WHERE type = 'play' AND created_at >= ?")
-        .get(cutoff) as Row | undefined
-    )?.count ?? 0,
+    ownerId
+      ? (
+          database
+            .prepare(
+              `SELECT COUNT(DISTINCT session) AS count FROM events e
+               WHERE e.type = 'play' AND e.created_at >= ?
+                 AND e.video_id IN (SELECT id FROM videos WHERE owner_id = ?)`,
+            )
+            .get(cutoff, ownerId) as Row | undefined
+        )?.count ?? 0
+      : (
+          database
+            .prepare(
+              "SELECT COUNT(DISTINCT session) AS count FROM events WHERE type = 'play' AND created_at >= ?",
+            )
+            .get(cutoff) as Row | undefined
+        )?.count ?? 0,
   );
-  const average = database
-    .prepare(
-      `SELECT AVG(max_value) AS avg
-       FROM (
-         SELECT video_id, session, MAX(value) AS max_value
-         FROM events
-         WHERE type = 'milestone' AND created_at >= ?
-         GROUP BY video_id, session
-       )`,
-    )
-    .get(cutoff) as Row | undefined;
+
+  const average = ownerId
+    ? (database
+        .prepare(
+          `SELECT AVG(max_value) AS avg
+           FROM (
+             SELECT video_id, session, MAX(value) AS max_value
+             FROM events
+             WHERE type = 'milestone' AND created_at >= ?
+               AND video_id IN (SELECT id FROM videos WHERE owner_id = ?)
+             GROUP BY video_id, session
+           )`,
+        )
+        .get(cutoff, ownerId) as Row | undefined)
+    : (database
+        .prepare(
+          `SELECT AVG(max_value) AS avg
+           FROM (
+             SELECT video_id, session, MAX(value) AS max_value
+             FROM events
+             WHERE type = 'milestone' AND created_at >= ?
+             GROUP BY video_id, session
+           )`,
+        )
+        .get(cutoff) as Row | undefined);
 
   return {
     videos,
@@ -404,18 +486,85 @@ function fillDays(days: number, values: Map<string, number>): Array<{ day: strin
   return result;
 }
 
+function mapUser(row: Row): User {
+  return {
+    id: String(row.id ?? ""),
+    username: String(row.username ?? ""),
+    passwordHash: String(row.password_hash ?? ""),
+    role: (row.role === "admin" ? "admin" : "member") as User["role"],
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+  };
+}
+
+function listUsersSync(): User[] {
+  return db().prepare("SELECT * FROM users ORDER BY created_at ASC").all().map((row) => mapUser(row as Row));
+}
+
+function getUserSync(id: string): User | null {
+  if (!id) return null;
+  const row = db().prepare("SELECT * FROM users WHERE id = ?").get(id) as Row | undefined;
+  return row ? mapUser(row) : null;
+}
+
+function findUserByUsernameSync(username: string): User | null {
+  const row = db()
+    .prepare("SELECT * FROM users WHERE lower(username) = lower(?) LIMIT 1")
+    .get(username) as Row | undefined;
+  return row ? mapUser(row) : null;
+}
+
+function countUsersSync(): number {
+  return Number((db().prepare("SELECT COUNT(*) AS count FROM users").get() as Row | undefined)?.count ?? 0);
+}
+
+function createUserSync(input: CreateUserInput): User {
+  const database = db();
+  const user: User = {
+    id: newId(),
+    username: input.username,
+    passwordHash: input.passwordHash,
+    role: countUsersSync() === 0 ? "admin" : "member",
+    createdAt: new Date().toISOString(),
+  };
+
+  try {
+    database
+      .prepare(
+        `INSERT INTO users (id, username, password_hash, role, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(user.id, user.username, user.passwordHash, user.role, user.createdAt);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (message.toLowerCase().includes("unique")) throw new UsernameTakenError();
+    throw error;
+  }
+
+  return user;
+}
+
+function deleteUserSync(id: string): boolean {
+  const result = db().prepare("DELETE FROM users WHERE id = ?").run(id);
+  return Number(result.changes) > 0;
+}
+
+function assignUnownedVideosSync(ownerId: string): number {
+  const result = db().prepare("UPDATE videos SET owner_id = ? WHERE owner_id = '' OR owner_id IS NULL").run(ownerId);
+  return Number(result.changes);
+}
+
 export const sqliteStore: Store = {
-  async listVideos() {
-    return listVideosSync();
+  async listVideos(ownerId) {
+    return listVideosSync(ownerId);
   },
-  async listVideosWithStats(days = 30) {
-    return listVideosWithStatsSync(days);
+  async listVideosWithStats(days = 30, ownerId) {
+    return listVideosWithStatsSync(days, ownerId);
   },
   async getVideo(id) {
     return getVideoSync(id);
   },
-  async findVideoByYoutubeId(youtubeId) {
-    return findVideoByYoutubeIdSync(youtubeId);
+  async findVideoByYoutubeId(youtubeId, ownerId) {
+    return findVideoByYoutubeIdSync(youtubeId, ownerId);
   },
   async createVideo(input) {
     return createVideoSync(input);
@@ -432,7 +581,28 @@ export const sqliteStore: Store = {
   async getVideoStats(videoId, days = 30) {
     return getVideoStatsSync(videoId, days);
   },
-  async getOverviewStats(days = 30) {
-    return getOverviewStatsSync(days);
+  async getOverviewStats(days = 30, ownerId) {
+    return getOverviewStatsSync(days, ownerId);
+  },
+  async listUsers() {
+    return listUsersSync();
+  },
+  async getUser(id) {
+    return getUserSync(id);
+  },
+  async findUserByUsername(username) {
+    return findUserByUsernameSync(username);
+  },
+  async countUsers() {
+    return countUsersSync();
+  },
+  async createUser(input) {
+    return createUserSync(input);
+  },
+  async deleteUser(id) {
+    return deleteUserSync(id);
+  },
+  async assignUnownedVideos(ownerId) {
+    return assignUnownedVideosSync(ownerId);
   },
 };

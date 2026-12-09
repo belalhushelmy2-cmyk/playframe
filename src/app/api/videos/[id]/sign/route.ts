@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getVideo } from "@/lib/db";
+import { apiUser } from "@/lib/session";
 import { errorResponse, isRecord, isSameOrigin } from "@/lib/http";
 import { expiryFromTtl, signEmbedToken } from "@/lib/token";
 
@@ -12,8 +13,11 @@ export async function POST(request: Request, context: RouteContext) {
   if (!isSameOrigin(request)) return errorResponse("Cross-origin request rejected.", 403);
 
   const { id } = await context.params;
+  const user = await apiUser();
+  if (!user) return errorResponse("Authentication required.", 401);
+
   const video = await getVideo(id);
-  if (!video) return errorResponse("Video not found.", 404);
+  if (!video || video.ownerId !== user.id) return errorResponse("Video not found.", 404);
 
   let payload: unknown = {};
   try {

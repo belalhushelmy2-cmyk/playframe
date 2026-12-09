@@ -1,8 +1,11 @@
 import { DEFAULT_ACCENT, type Video, type VideoPatch, type VideoWithStats } from "../video";
 import { youtubeThumbnail } from "../youtube";
 import { newId, normalizeEvent, normalizeVideo, seedVideo, sortVideos } from "./docs";
+import { UsernameTakenError, normalizeUser } from "../user";
+import type { User } from "../user";
 import { computeOverviewStats, computeVideoStats, withStats } from "./stats";
 import type {
+  CreateUserInput,
   OverviewStats,
   Store,
   StoredEvent,
@@ -21,20 +24,24 @@ import type {
 
 const VIDEOS_FILE = "videos.json";
 const EVENTS_FILE = "events.json";
+const USERS_FILE = "users.json";
 const CACHE_TTL_MS = 2_000;
 const MAX_EVENTS = 5_000;
 const EVENT_RETENTION_DAYS = 120;
 
 type VideoDoc = { version?: number; videos?: unknown[] };
 type EventDoc = { version?: number; events?: unknown[] };
+type UserDoc = { version?: number; users?: unknown[] };
 
 type CacheEntry<T> = { at: number; value: T };
 
 type Cache = {
   videos?: CacheEntry<Video[]>;
   events?: CacheEntry<StoredEvent[]>;
+  users?: CacheEntry<User[]>;
   videosInFlight?: Promise<Video[]>;
   eventsInFlight?: Promise<StoredEvent[]>;
+  usersInFlight?: Promise<User[]>;
   seed?: Promise<Video[]>;
 };
 
@@ -226,6 +233,39 @@ async function readEvents(force = false): Promise<StoredEvent[]> {
   }
 }
 
+async function loadUsers(): Promise<User[]> {
+  const doc = await readObject<UserDoc>(USERS_FILE);
+  const users = (Array.isArray(doc?.users) ? doc.users : [])
+    .map(normalizeUser)
+    .filter((user): user is User => user !== null);
+  cache.users = { at: Date.now(), value: users };
+  return users;
+}
+
+async function readUsers(force = false): Promise<User[]> {
+  if (!force && cache.users && Date.now() - cache.users.at < CACHE_TTL_MS) {
+    return cache.users.value;
+  }
+  if (!force && cache.usersInFlight) return cache.usersInFlight;
+
+  const task = loadUsers();
+  cache.usersInFlight = task;
+
+  try {
+    return await task;
+  } finally {
+    if (cache.usersInFlight === task) cache.usersInFlight = undefined;
+  }
+}
+
+function saveUsers(users: User[]): Promise<User[]> {
+  const sorted = [...users].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return writeObject(USERS_FILE, { version: 1, users: sorted }).then(() => {
+    cache.users = { at: Date.now(), value: sorted };
+    return sorted;
+  });
+}
+
 function saveVideos(videos: Video[]): Promise<Video[]> {
   const sorted = sortVideos(videos);
   return writeObject(VIDEOS_FILE, { version: 1, videos: sorted }).then(() => {
@@ -242,9 +282,10 @@ function withLock<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
-function makeVideo(input: { youtubeId: string; title: string; author: string }): Video {
+function makeVideo(input: { ownerId: string; youtubeId: string; title: string; author: string }): Video {
   return {
     id: "",
+    ownerId: input.ownerId,
     youtubeId: input.youtubeId,
     title: input.title,
     author: input.author,
@@ -263,7 +304,7 @@ function makeVideo(input: { youtubeId: string; title: string; author: string }):
   };
 }
 
-async function createVideo(input: { youtubeId: string; title: string; author: string }): Promise<Video> {
+async function createVideo(input: { ownerId: string; youtubeId: string; title: string; author: string }): Promise<Video> {
   return withLock(async () => {
     const videos = await readVideos(true);
     const used = new Set(videos.map((video) => video.id));
@@ -367,13 +408,86 @@ async function recordEvent(input: TrackEventInput): Promise<boolean> {
   });
 }
 
-async function listVideos(): Promise<Video[]> {
-  return sortVideos(await readVideos());
+async function listUsers(): Promise<User[]> {
+  const users = await readUsers();
+  return [...users].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
-async function findVideoByYoutubeId(youtubeId: string): Promise<Video | null> {
+async function getUser(id: string): Promise<User | null> {
+  if (!id) return null;
+  const users = await readUsers();
+  return users.find((user) => user.id === id) ?? null;
+}
+
+async function findUserByUsername(username: string): Promise<User | null> {
+  const key = username.trim().toLowerCase();
+  const users = await readUsers();
+  return users.find((user) => user.username.trim().toLowerCase() === key) ?? null;
+}
+
+async function countUsers(): Promise<number> {
+  const users = await readUsers();
+  return users.length;
+}
+
+async function createUser(input: CreateUserInput): Promise<User> {
+  return withLock(async () => {
+    const users = await readUsers(true);
+    if (users.some((user) => user.username.trim().toLowerCase() === input.username.trim().toLowerCase())) {
+      throw new UsernameTakenError();
+    }
+
+    const user: User = {
+      id: newId(),
+      username: input.username,
+      passwordHash: input.passwordHash,
+      role: users.length === 0 ? "admin" : "member",
+      createdAt: new Date().toISOString(),
+    };
+
+    await saveUsers([...users, user]);
+    return user;
+  });
+}
+
+async function deleteUser(id: string): Promise<boolean> {
+  return withLock(async () => {
+    const users = await readUsers(true);
+    if (!users.some((user) => user.id === id)) return false;
+    await saveUsers(users.filter((user) => user.id !== id));
+    return true;
+  });
+}
+
+async function assignUnownedVideos(ownerId: string): Promise<number> {
+  return withLock(async () => {
+    const videos = await readVideos(true);
+    let changed = 0;
+    const next = videos.map((video) => {
+      if (video.ownerId) return video;
+      changed += 1;
+      return { ...video, ownerId };
+    });
+    if (changed > 0) await saveVideos(next);
+    return changed;
+  });
+}
+
+async function listVideos(ownerId?: string): Promise<Video[]> {
   const videos = await readVideos();
-  return videos.find((video) => video.youtubeId === youtubeId) ?? null;
+  const scoped = ownerId ? videos.filter((video) => video.ownerId === ownerId) : videos;
+  return sortVideos(scoped);
+}
+
+async function listVideosWithStats(days = 30, ownerId?: string): Promise<VideoWithStats[]> {
+  const [videos, events] = await Promise.all([readVideos(), readEvents()]);
+  const scoped = ownerId ? videos.filter((video) => video.ownerId === ownerId) : videos;
+  return withStats(scoped, events, days);
+}
+
+async function findVideoByYoutubeId(youtubeId: string, ownerId?: string): Promise<Video | null> {
+  const videos = await readVideos();
+  return videos.find((video) => video.youtubeId === youtubeId && (ownerId === undefined || video.ownerId === ownerId)) ?? null;
 }
 
 async function getVideo(id: string): Promise<Video | null> {
@@ -382,19 +496,17 @@ async function getVideo(id: string): Promise<Video | null> {
   return videos.find((video) => video.id === id) ?? null;
 }
 
-async function listVideosWithStats(days = 30): Promise<VideoWithStats[]> {
-  const [videos, events] = await Promise.all([readVideos(), readEvents()]);
-  return withStats(videos, events, days);
-}
-
 async function getVideoStats(videoId: string, days = 30): Promise<VideoStats> {
   const events = await readEvents();
   return computeVideoStats(videoId, events, days);
 }
 
-async function getOverviewStats(days = 30): Promise<OverviewStats> {
+async function getOverviewStats(days = 30, ownerId?: string): Promise<OverviewStats> {
   const [videos, events] = await Promise.all([readVideos(), readEvents()]);
-  return computeOverviewStats(videos, events, days);
+  const scopedVideos = ownerId ? videos.filter((video) => video.ownerId === ownerId) : videos;
+  const scopedVideoIds = new Set(scopedVideos.map((video) => video.id));
+  const scopedEvents = ownerId ? events.filter((event) => scopedVideoIds.has(event.videoId)) : events;
+  return computeOverviewStats(scopedVideos, scopedEvents, days);
 }
 
 export const supabaseStore: Store = {
@@ -408,4 +520,11 @@ export const supabaseStore: Store = {
   recordEvent,
   getVideoStats,
   getOverviewStats,
+  listUsers,
+  getUser,
+  findUserByUsername,
+  countUsers,
+  createUser,
+  deleteUser,
+  assignUnownedVideos,
 };

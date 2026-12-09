@@ -1,3 +1,4 @@
+import type { User } from "../user";
 import type { Video, VideoPatch, VideoWithStats } from "../video";
 
 export type TrackEventInput = {
@@ -34,15 +35,34 @@ export type OverviewStats = {
   avgWatched: number;
 };
 
+export type CreateVideoInput = {
+  ownerId: string;
+  youtubeId: string;
+  title: string;
+  author: string;
+};
+
+export type CreateUserInput = {
+  username: string;
+  passwordHash: string;
+};
+
 export type Store = {
-  listVideos(): Promise<Video[]>;
-  listVideosWithStats(days?: number): Promise<VideoWithStats[]>;
+  listVideos(ownerId?: string): Promise<Video[]>;
+  listVideosWithStats(days?: number, ownerId?: string): Promise<VideoWithStats[]>;
   getVideo(id: string): Promise<Video | null>;
-  findVideoByYoutubeId(youtubeId: string): Promise<Video | null>;
-  createVideo(input: { youtubeId: string; title: string; author: string }): Promise<Video>;
+  findVideoByYoutubeId(youtubeId: string, ownerId?: string): Promise<Video | null>;
+  createVideo(input: CreateVideoInput): Promise<Video>;
   updateVideo(id: string, patch: VideoPatch): Promise<Video | null>;
   deleteVideo(id: string): Promise<boolean>;
   recordEvent(input: TrackEventInput): Promise<boolean>;
   getVideoStats(videoId: string, days?: number): Promise<VideoStats>;
-  getOverviewStats(days?: number): Promise<OverviewStats>;
+  getOverviewStats(days?: number, ownerId?: string): Promise<OverviewStats>;
+  listUsers(): Promise<User[]>;
+  getUser(id: string): Promise<User | null>;
+  findUserByUsername(username: string): Promise<User | null>;
+  countUsers(): Promise<number>;
+  createUser(input: CreateUserInput): Promise<User>;
+  deleteUser(id: string): Promise<boolean>;
+  assignUnownedVideos(ownerId: string): Promise<number>;
 };

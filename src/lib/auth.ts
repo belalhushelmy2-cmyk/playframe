@@ -1,63 +1,30 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { getSecret } from "./token";
+import { isUserRole, type User, type UserRole } from "./user";
 
 export const SESSION_COOKIE = "pf_session";
 export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 
-export type AuthConfig = {
-  enabled: boolean;
-  username: string;
-  password: string;
-};
-
-/** The dashboard account is configured through environment variables. */
-export function authConfig(): AuthConfig {
-  const password = process.env.ADMIN_PASSWORD?.trim() ?? "";
-  return {
-    enabled: password.length > 0,
-    username: process.env.ADMIN_USER?.trim() || "admin",
-    password,
-  };
-}
-
-/**
- * Sessions are signed with a dedicated secret when available. Falling back to
- * EMBED_SECRET keeps deployments working without extra configuration; the
- * password is the last resort for local development.
- */
 export function sessionSecret(): string {
-  return (
-    process.env.AUTH_SECRET?.trim() ||
-    process.env.EMBED_SECRET?.trim() ||
-    process.env.ADMIN_PASSWORD?.trim() ||
-    "playframe-development-session"
-  );
-}
-
-function safeEqual(given: string, expected: string): boolean {
-  const a = createHash("sha256").update(given).digest();
-  const b = createHash("sha256").update(expected).digest();
-  return timingSafeEqual(a, b);
-}
-
-export function verifyCredentials(username: string, password: string): boolean {
-  const config = authConfig();
-  if (!config.enabled) return false;
-
-  // Evaluate both comparisons so a wrong username and a wrong password take
-  // the same amount of work.
-  const usernameOk = safeEqual(username, config.username);
-  const passwordOk = safeEqual(password, config.password);
-  return usernameOk && passwordOk;
+  return process.env.AUTH_SECRET?.trim() || getSecret();
 }
 
 type SessionPayload = {
   sub: string;
+  name: string;
+  role: UserRole;
   iat: number;
   exp: number;
 };
 
+export type SessionUser = {
+  id: string;
+  username: string;
+  role: UserRole;
+};
+
 export type SessionVerification =
-  | { ok: true; subject: string; expiresAt: number }
+  | { ok: true; user: SessionUser; expiresAt: number }
   | { ok: false; reason: "missing" | "invalid" | "expired" };
 
 function isSessionPayload(value: unknown): value is SessionPayload {
@@ -67,6 +34,10 @@ function isSessionPayload(value: unknown): value is SessionPayload {
     typeof payload.sub === "string" &&
     payload.sub.length > 0 &&
     payload.sub.length <= 64 &&
+    typeof payload.name === "string" &&
+    payload.name.length > 0 &&
+    payload.name.length <= 64 &&
+    isUserRole(payload.role) &&
     typeof payload.iat === "number" &&
     Number.isFinite(payload.iat) &&
     typeof payload.exp === "number" &&
@@ -80,16 +51,26 @@ export type SessionOptions = {
   now?: number;
 };
 
-export function createSessionToken(subject: string, options: SessionOptions = {}): string {
+function sign(body: string, secret: string): string {
+  return createHmac("sha256", secret).update(`playframe.session.${body}`).digest("base64url");
+}
+
+export function createSessionToken(
+  user: Pick<User, "id" | "username" | "role">,
+  options: SessionOptions = {},
+): string {
   const now = options.now ?? Date.now();
   const ttl = options.ttlSeconds ?? SESSION_TTL_SECONDS;
   const issuedAt = Math.floor(now / 1000);
-  const payload: SessionPayload = { sub: subject, iat: issuedAt, exp: issuedAt + ttl };
+  const payload: SessionPayload = {
+    sub: user.id,
+    name: user.username,
+    role: user.role,
+    iat: issuedAt,
+    exp: issuedAt + ttl,
+  };
   const body = `v1.${Buffer.from(JSON.stringify(payload)).toString("base64url")}`;
-  const signature = createHmac("sha256", options.secret ?? sessionSecret())
-    .update(`playframe.session.${body}`)
-    .digest("base64url");
-  return `${body}.${signature}`;
+  return `${body}.${sign(body, options.secret ?? sessionSecret())}`;
 }
 
 export function verifySessionToken(
@@ -102,16 +83,11 @@ export function verifySessionToken(
   if (parts.length !== 3 || parts[0] !== "v1") return { ok: false, reason: "invalid" };
 
   const [, body, signature] = parts;
-  if (
-    !/^[A-Za-z0-9_-]{16,4096}$/.test(body) ||
-    !/^[A-Za-z0-9_-]{32,128}$/.test(signature)
-  ) {
+  if (!/^[A-Za-z0-9_-]{16,4096}$/.test(body) || !/^[A-Za-z0-9_-]{32,128}$/.test(signature)) {
     return { ok: false, reason: "invalid" };
   }
 
-  const expected = createHmac("sha256", options.secret ?? sessionSecret())
-    .update(`playframe.session.v1.${body}`)
-    .digest("base64url");
+  const expected = sign(`v1.${body}`, options.secret ?? sessionSecret());
   const givenBuffer = Buffer.from(signature);
   const expectedBuffer = Buffer.from(expected);
 
@@ -131,7 +107,11 @@ export function verifySessionToken(
   const now = options.now ?? Date.now();
   if (payload.exp * 1000 <= now) return { ok: false, reason: "expired" };
 
-  return { ok: true, subject: payload.sub, expiresAt: payload.exp };
+  return {
+    ok: true,
+    user: { id: payload.sub, username: payload.name, role: payload.role },
+    expiresAt: payload.exp,
+  };
 }
 
 /** Only same-site paths are valid post-login destinations. */
@@ -141,5 +121,6 @@ export function safeNext(value: string | null | undefined): string {
   if (next.startsWith("//") || next.includes("\\")) return "/";
   if (next.includes("\n") || next.includes("\r")) return "/";
   if (next === "/login" || next.startsWith("/login?") || next.startsWith("/login/")) return "/";
+  if (next === "/signup" || next.startsWith("/signup?") || next.startsWith("/signup/")) return "/";
   return next;
 }

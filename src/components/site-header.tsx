@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { AddVideoDialog } from "@/components/add-video-dialog";
 import { LogoMark } from "@/components/icons";
+import type { UserPublic } from "@/lib/user";
 
-export function SiteHeader() {
-  const authEnabled = Boolean(process.env.ADMIN_PASSWORD?.trim());
+export function SiteHeader({ user }: { user: UserPublic }) {
+  const isAdmin = user.role === "admin";
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-ink-950/80 backdrop-blur-xl">
@@ -20,16 +21,23 @@ export function SiteHeader() {
 
         <div className="ml-auto flex items-center gap-3">
           <span className="hidden text-[11px] text-mist-500 md:inline">Streams via YouTube CDN</span>
-          {authEnabled ? (
-            <form action="/api/auth/logout" method="post">
-              <button
-                type="submit"
-                className="h-8 rounded-lg border border-white/10 px-2.5 text-[11px] font-medium text-mist-400 transition hover:border-white/20 hover:bg-white/[0.05] hover:text-mist-100"
-              >
-                Sign out
-              </button>
-            </form>
+          <span className="hidden text-[11px] font-medium text-mist-300 sm:inline">@{user.username}</span>
+          {isAdmin ? (
+            <Link
+              href="/accounts"
+              className="hidden h-8 items-center rounded-lg border border-white/10 px-2.5 text-[11px] font-medium text-mist-400 transition hover:border-white/20 hover:bg-white/[0.05] hover:text-mist-100 sm:inline-flex"
+            >
+              Accounts
+            </Link>
           ) : null}
+          <form action="/api/auth/logout" method="post">
+            <button
+              type="submit"
+              className="h-8 rounded-lg border border-white/10 px-2.5 text-[11px] font-medium text-mist-400 transition hover:border-white/20 hover:bg-white/[0.05] hover:text-mist-100"
+            >
+              Sign out
+            </button>
+          </form>
           <AddVideoDialog />
         </div>
       </div>

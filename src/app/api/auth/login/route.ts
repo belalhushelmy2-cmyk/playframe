@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
+import { attachSession } from "@/lib/session";
 import {
   SESSION_COOKIE,
   SESSION_TTL_SECONDS,
-  authConfig,
-  createSessionToken,
   safeNext,
-  verifyCredentials,
 } from "@/lib/auth";
+import { findUserByUsername } from "@/lib/db";
 import { errorResponse, isSameOrigin } from "@/lib/http";
+import { verifyPassword } from "@/lib/password";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,11 +21,6 @@ function isSecure(request: Request): boolean {
 export async function POST(request: Request) {
   if (!isSameOrigin(request)) return errorResponse("Cross-origin request rejected.", 403);
 
-  const config = authConfig();
-  if (!config.enabled) {
-    return NextResponse.redirect(new URL("/", request.url), 303);
-  }
-
   let form: FormData;
   try {
     form = await request.formData();
@@ -33,12 +28,13 @@ export async function POST(request: Request) {
     return errorResponse("Send the login form as form data.");
   }
 
-  const username = String(form.get("username") ?? "");
+  const username = String(form.get("username") ?? "").trim();
   const password = String(form.get("password") ?? "");
   const next = safeNext(String(form.get("next") ?? ""));
 
-  if (!verifyCredentials(username, password)) {
-    // Slow down repeated guesses without locking out a legitimate retry.
+  const user = await findUserByUsername(username);
+
+  if (!user || !(await verifyPassword(password, user.passwordHash))) {
     await new Promise((resolve) => setTimeout(resolve, 400));
     const failure = new URL("/login", request.url);
     failure.searchParams.set("error", "1");
@@ -49,14 +45,7 @@ export async function POST(request: Request) {
   }
 
   const response = NextResponse.redirect(new URL(next, request.url), 303);
-  response.cookies.set(SESSION_COOKIE, createSessionToken(config.username), {
-    httpOnly: true,
-    secure: isSecure(request),
-    sameSite: "lax",
-    path: "/",
-    maxAge: SESSION_TTL_SECONDS,
-    priority: "high",
-  });
+  attachSession(response, user, request);
   response.headers.set("Cache-Control", "no-store");
   return response;
 }

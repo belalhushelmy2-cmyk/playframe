@@ -102,7 +102,10 @@ export function computeOverviewStats(
   days = 30,
 ): OverviewStats {
   const cutoff = cutoffMs(days);
-  const scoped = events.filter((event) => withinDays(event.createdAt, cutoff));
+  const videoIds = new Set(videos.map((video) => video.id));
+  const scoped = events.filter(
+    (event) => videoIds.has(event.videoId) && withinDays(event.createdAt, cutoff),
+  );
   const plays = scoped.filter((event) => event.type === "play");
   const viewers = new Set(plays.map((event) => event.session));
 

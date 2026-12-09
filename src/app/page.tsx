@@ -12,18 +12,20 @@ import {
 import { SiteFooter, SiteHeader } from "@/components/site-header";
 import { Thumbnail } from "@/components/thumbnail";
 import { getOverviewStats, listVideosWithStats } from "@/lib/db";
+import { requireUser } from "@/lib/session";
 import { aspectInfo, formatDate, formatNumber, type VideoWithStats } from "@/lib/video";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const videos = await listVideosWithStats(30);
-  const stats = await getOverviewStats(30);
+  const user = await requireUser("/");
+  const videos = await listVideosWithStats(30, user.id);
+  const stats = await getOverviewStats(30, user.id);
   const featured = videos[0] ?? null;
 
   return (
     <div className="flex min-h-dvh flex-col">
-      <SiteHeader />
+      <SiteHeader user={user} />
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-5 pb-20">
         <section className="relative mt-8 overflow-hidden rounded-3xl border border-white/[0.07] bg-white/[0.02]">

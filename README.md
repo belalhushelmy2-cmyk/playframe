@@ -108,8 +108,8 @@ adapter with Postgres.
 1. Import the repository at <https://vercel.com/new>. The framework preset is Next.js.
 2. Select Node.js 24.x and keep the default build command (`npm run build`).
 3. Add `EMBED_SECRET`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_STORAGE_BUCKET` and
-   `SUPABASE_STORAGE_PREFIX`. Add `ADMIN_PASSWORD` if the dashboard should not be public, plus
-   `ADMIN_USER` and `AUTH_SECRET` if you want a custom username or a dedicated session secret.
+   `SUPABASE_STORAGE_PREFIX`. Add `AUTH_SECRET` if you want a dedicated session-signing secret.
+   The first account you create through `/signup` becomes the admin.
 4. Deploy. Playback still streams directly from YouTube; Vercel only serves the player shell,
    dashboard and analytics API.
 
@@ -131,7 +131,6 @@ or without Compose:
 docker build -t playframe .
 docker run -d -p 3000:3000 \
   -v playframe-data:/app/data \
-  -e ADMIN_PASSWORD='change-me' \
   playframe
 ```
 
@@ -144,9 +143,7 @@ output mode so `npm start` works without the standalone warning.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `EMBED_SECRET` | random, persisted in `data/.embed-secret` | HMAC secret for signed links. Set it explicitly when running more than one instance or using Supabase. |
-| `ADMIN_PASSWORD` | empty (auth off) | Enables the `/login` account for the dashboard and management APIs. Use HTTPS. |
-| `ADMIN_USER` | `admin` | Username for the dashboard account. |
-| `AUTH_SECRET` | fallback chain | HMAC secret for login sessions. Falls back to `EMBED_SECRET`, then `ADMIN_PASSWORD`. Set a long random value in production. |
+| `AUTH_SECRET` | fallback to `EMBED_SECRET` | HMAC secret for login sessions. Set a long random value in production. |
 | `DATA_DIR` | `./data` | Directory for the SQLite database and the generated secret. |
 | `SEED_DEMO` | `true` | Seeds Big Buck Bunny when the library is empty. Set to `false` to disable. |
 | `PLAYFRAME_STORE` | auto | `sqlite` or `supabase`. Auto-detects Supabase when `SUPABASE_URL` and `SUPABASE_SECRET_KEY` are set. |
@@ -159,19 +156,18 @@ output mode so `npm start` works without the standalone warning.
 Copy `.env.example` to `.env.local` for local development. Environment variables are read at
 runtime by the server.
 
-### Dashboard login
+### Accounts
 
-Set `ADMIN_PASSWORD` to enable the account (username `admin` by default, or `ADMIN_USER`). The
-dashboard then redirects to `/login`, verifies the credentials and sets a signed, `HttpOnly`,
-`SameSite=Lax` session cookie for seven days. **Sign out** is in the header. Failed attempts are
-slowed down, and only same-site `next` paths are accepted after signing in.
+Playframe has a built-in account system. Visit `/signup` to create an account; the first account
+becomes the admin. Later accounts are regular users, and each user only sees and manages the videos
+they created. The admin can review and delete accounts from the **Accounts** page; deleting an
+account also removes its videos and embeds.
 
-Sessions are signed with `AUTH_SECRET` (falling back to `EMBED_SECRET`, then `ADMIN_PASSWORD`).
-Keep the signing secret stable across deploys. Rotating the signing secret signs everyone out;
-rotating only `ADMIN_PASSWORD` does not invalidate existing sessions when `EMBED_SECRET` or
-`AUTH_SECRET` is set.
+Sessions are signed with `AUTH_SECRET` (falling back to `EMBED_SECRET`) and stored in an
+`HttpOnly`, `SameSite=Lax` cookie for seven days. Keep the signing secret stable across deploys.
+Rotating it signs everyone out.
 
-HTTP Basic auth with the same credentials is still accepted for scripts and `curl`.
+The dashboard and management APIs require a signed-in session. HTTP Basic auth is no longer used.
 
 ## Using Playframe
 
@@ -217,13 +213,17 @@ In an embed, with the player focused:
 ### Signed embed links
 
 Enable **Require signed links** in Settings. Unsigned embed URLs are rejected, and the embed page
-does not expose the video title in its metadata. Generate a link from the Embed panel or from your
-own backend:
+does not expose the video title in its metadata. Sign in first and save the session cookie, then
+generate a link:
 
 ```bash
+curl -c cookies.txt -X POST http://localhost:3000/api/auth/login \
+  -H "content-type: application/x-www-form-urlencoded" \
+  -d "username=your-user&password=your-password"
+
 curl -X POST http://localhost:3000/api/videos/<videoId>/sign \
+  -b cookies.txt \
   -H "content-type: application/json" \
-  -H "authorization: Basic $(printf 'admin:%s' "$ADMIN_PASSWORD" | base64)" \
   -d '{"ttl": 3600}'
 ```
 
@@ -262,8 +262,8 @@ shield blocks interaction with them, not their display.
 
 ## API
 
-All management endpoints require the same origin (when an `Origin` header is present) and, if
-`ADMIN_PASSWORD` is set, either a signed-in dashboard session or HTTP Basic auth.
+All management endpoints require the same origin (when an `Origin` header is present) and a
+signed-in session. Embeds and analytics tracking remain public.
 
 | Method | Path | Body / result |
 | --- | --- | --- |
@@ -275,7 +275,7 @@ All management endpoints require the same origin (when an `Origin` header is pre
 | `POST` | `/api/track` | Public, same-origin. `{ videoId, session, type, value?, domain? }`. |
 
 `GET /api/videos` is convenient for CI or a custom dashboard, but keep management APIs behind
-`ADMIN_PASSWORD` in production.
+`AUTH_SECRET` in production.
 
 ## Analytics
 

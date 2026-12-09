@@ -1,14 +1,7 @@
-import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { SESSION_COOKIE, authConfig, verifySessionToken } from "@/lib/auth";
+import { SESSION_COOKIE, verifySessionToken } from "@/lib/auth";
 import { getVideo } from "@/lib/db";
 import { frameAncestors } from "@/lib/domains";
-
-function safeEqual(given: string, expected: string): boolean {
-  const a = createHash("sha256").update(given).digest();
-  const b = createHash("sha256").update(expected).digest();
-  return timingSafeEqual(a, b);
-}
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -33,32 +26,12 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
-  // The login page and its handlers are the only dashboard surfaces that must
-  // stay reachable without a session.
-  if (pathname === "/login" || pathname.startsWith("/api/auth/")) return NextResponse.next();
-
+  if (pathname === "/login" || pathname === "/signup") return NextResponse.next();
+  if (pathname.startsWith("/api/auth/")) return NextResponse.next();
   if (pathname === "/api/track") return NextResponse.next();
-
-  const config = authConfig();
-  if (!config.enabled) return NextResponse.next();
 
   const session = verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value);
   if (session.ok) return NextResponse.next();
-
-  const authorization = request.headers.get("authorization");
-  if (authorization?.startsWith("Basic ")) {
-    try {
-      const decoded = atob(authorization.slice(6));
-      const separator = decoded.indexOf(":");
-      const username = separator >= 0 ? decoded.slice(0, separator) : "";
-      const givenPassword = separator >= 0 ? decoded.slice(separator + 1) : "";
-      if (username === config.username && safeEqual(givenPassword, config.password)) {
-        return NextResponse.next();
-      }
-    } catch {
-      // Malformed Basic auth header.
-    }
-  }
 
   if (pathname.startsWith("/api/")) {
     return NextResponse.json(

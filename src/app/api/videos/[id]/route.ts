@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { deleteVideo, getVideo, updateVideo } from "@/lib/db";
+import { apiUser } from "@/lib/session";
 import { parseDomains } from "@/lib/domains";
 import { errorResponse, isRecord, isSameOrigin } from "@/lib/http";
 import { isAspect, type VideoPatch } from "@/lib/video";
@@ -13,8 +14,11 @@ export async function PATCH(request: Request, context: RouteContext) {
   if (!isSameOrigin(request)) return errorResponse("Cross-origin request rejected.", 403);
 
   const { id } = await context.params;
+  const user = await apiUser();
+  if (!user) return errorResponse("Authentication required.", 401);
+
   const video = await getVideo(id);
-  if (!video) return errorResponse("Video not found.", 404);
+  if (!video || video.ownerId !== user.id) return errorResponse("Video not found.", 404);
 
   let payload: unknown;
   try {
@@ -97,6 +101,12 @@ export async function DELETE(request: Request, context: RouteContext) {
   if (!isSameOrigin(request)) return errorResponse("Cross-origin request rejected.", 403);
 
   const { id } = await context.params;
+  const user = await apiUser();
+  if (!user) return errorResponse("Authentication required.", 401);
+
+  const video = await getVideo(id);
+  if (!video || video.ownerId !== user.id) return errorResponse("Video not found.", 404);
+
   if (!(await deleteVideo(id))) return errorResponse("Video not found.", 404);
 
   return new NextResponse(null, { status: 204 });

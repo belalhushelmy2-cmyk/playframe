@@ -12,6 +12,7 @@ export function newId(): string {
 export function seedVideo(): Video {
   return {
     id: newId(),
+    ownerId: "",
     youtubeId: DEMO_YOUTUBE_ID,
     title: "Big Buck Bunny",
     author: "Blender Foundation",
@@ -62,6 +63,7 @@ export function normalizeVideo(raw: unknown): Video | null {
 
   return {
     id,
+    ownerId: text(row.ownerId).trim(),
     youtubeId,
     title: text(row.title).trim() || `YouTube video ${youtubeId}`,
     author: text(row.author).trim(),
