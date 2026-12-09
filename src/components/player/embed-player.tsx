@@ -5,7 +5,6 @@ import {
   AlertIcon,
   CheckIcon,
   ChevronDownIcon,
-  ExternalLinkIcon,
   MaximizeIcon,
   MinimizeIcon,
   PauseIcon,
@@ -21,7 +20,7 @@ import {
   type PlayerOverrides,
   type Video,
 } from "@/lib/video";
-import { youtubeThumbnail, youtubeWatchUrl } from "@/lib/youtube";
+import { youtubeThumbnail } from "@/lib/youtube";
 
 type Props = {
   video: Video;
@@ -160,7 +159,13 @@ function qualityLabel(quality: string): string {
 }
 
 function orderQualities(levels: string[]): string[] {
-  const unique = Array.from(new Set(levels.filter((level) => typeof level === "string" && level.length > 0)));
+  const unique = Array.from(
+    new Set(
+      levels.filter(
+        (level) => typeof level === "string" && level.length > 0 && level !== "auto" && level !== "default",
+      ),
+    ),
+  );
   return unique.sort((a, b) => {
     const ai = QUALITY_ORDER.indexOf(a);
     const bi = QUALITY_ORDER.indexOf(b);
@@ -210,6 +215,7 @@ export function EmbedPlayer({
   const retryTimer = useRef<number | null>(null);
   const gestureTimer = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const qualityTimer = useRef<number | null>(null);
   const playTracked = useRef(false);
   const milestones = useRef<Set<number>>(new Set());
   const scrubRef = useRef<number | null>(null);
@@ -233,6 +239,7 @@ export function EmbedPlayer({
   const [autoMuted, setAutoMuted] = useState(false);
   const [rate, setRate] = useState(1);
   const [quality, setQuality] = useState("auto");
+  const [actualQuality, setActualQuality] = useState("");
   const [qualities, setQualities] = useState<string[]>([]);
   const [menu, setMenu] = useState<"speed" | "quality" | null>(null);
   const [showControls, setShowControls] = useState(true);
@@ -461,6 +468,31 @@ export function EmbedPlayer({
     if (autoplay) void start();
   }, [autoplay, start]);
 
+  // Keep the cross-origin YouTube iframe out of the tab order so keyboard users
+  // cannot reach YouTube's logo/context-menu links behind the custom chrome.
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+
+    const lock = () => {
+      const iframe = host.querySelector("iframe");
+      if (!iframe) return;
+      if (iframe.tabIndex !== -1) iframe.tabIndex = -1;
+      if (iframe.getAttribute("aria-hidden") !== "true") iframe.setAttribute("aria-hidden", "true");
+    };
+
+    lock();
+    const observer = new MutationObserver(lock);
+    observer.observe(host, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["tabindex"],
+    });
+
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     setCanFullscreen(Boolean(document.fullscreenEnabled));
     const onFullscreenChange = () => setIsFullscreen(document.fullscreenElement === wrapRef.current);
@@ -500,6 +532,8 @@ export function EmbedPlayer({
         if (Number.isFinite(total)) setDuration(total);
         const fraction = player.getVideoLoadedFraction();
         if (Number.isFinite(fraction)) setLoaded(clamp(fraction, 0, 1));
+        const actual = player.getPlaybackQuality();
+        if (typeof actual === "string" && actual && actual !== "unknown") setActualQuality(actual);
 
         if (total > 0 && current > 0) {
           const percent = (current / total) * 100;
@@ -521,6 +555,7 @@ export function EmbedPlayer({
       if (retryTimer.current) window.clearTimeout(retryTimer.current);
       if (gestureTimer.current) window.clearTimeout(gestureTimer.current);
       if (toastTimer.current) window.clearTimeout(toastTimer.current);
+      if (qualityTimer.current) window.clearTimeout(qualityTimer.current);
       try {
         playerRef.current?.destroy();
       } catch {
@@ -706,15 +741,32 @@ export function EmbedPlayer({
     }
   }, []);
 
-  const applyQuality = useCallback((next: string) => {
-    setQuality(next);
-    setMenu(null);
-    try {
-      playerRef.current?.setPlaybackQuality(next === "auto" ? "default" : next);
-    } catch {
-      // The IFrame API treats manual quality as a hint.
-    }
-  }, []);
+  const applyQuality = useCallback(
+    (next: string) => {
+      setQuality(next);
+      setMenu(null);
+      if (qualityTimer.current) window.clearTimeout(qualityTimer.current);
+      try {
+        playerRef.current?.setPlaybackQuality(next === "auto" ? "default" : next);
+      } catch {
+        // The IFrame API treats manual quality as a hint.
+      }
+      if (next !== "auto") {
+        qualityTimer.current = window.setTimeout(() => {
+          qualityTimer.current = null;
+          try {
+            const actual = playerRef.current?.getPlaybackQuality();
+            if (actual && actual !== "unknown" && actual !== next) {
+              showToast(`Still at ${qualityLabel(actual)}`);
+            }
+          } catch {
+            // Ignore.
+          }
+        }, 5000);
+      }
+    },
+    [showToast],
+  );
 
   const toggleMenu = useCallback((next: "speed" | "quality") => {
     if (next === "quality") refreshQualities();
@@ -831,7 +883,11 @@ export function EmbedPlayer({
   const displayTime = scrub ?? time;
   const playedPercent = duration > 0 ? clamp((displayTime / duration) * 100, 0, 100) : 0;
   const bufferedPercent = clamp(loaded * 100, 0, 100);
-  const qualityDisplay = quality === "auto" ? "Auto" : qualityLabel(quality);
+  const qualityDisplay = actualQuality
+    ? qualityLabel(actualQuality)
+    : quality === "auto"
+      ? "Auto"
+      : qualityLabel(quality);
   const showBar = activated && (showControls || !playing || menu !== null);
 
   return (
@@ -843,6 +899,7 @@ export function EmbedPlayer({
       aria-label={`${video.title} player`}
       aria-keyshortcuts="Space ArrowLeft ArrowRight ArrowUp ArrowDown M F"
       tabIndex={0}
+      onContextMenu={(event) => event.preventDefault()}
       onFocus={revealControls}
       onPointerMove={revealControls}
       onPointerLeave={() => {
@@ -851,6 +908,22 @@ export function EmbedPlayer({
       }}
     >
       <div ref={hostRef} className="pf-iframe-host" />
+
+      {/*
+        The YouTube player lives in a cross-origin iframe, so its own context
+        menu and logo link cannot be intercepted from here. This transparent
+        shield sits above the iframe, blocks those interactions, and lets the
+        custom player own the play/pause surface. It is a deterrent, not DRM:
+        the video id remains visible in the iframe URL and DevTools.
+      */}
+      {activated && !error && (
+        <div
+          aria-hidden="true"
+          className="pf-shield absolute inset-0 z-[5] cursor-pointer"
+          onClick={togglePlay}
+          onContextMenu={(event) => event.preventDefault()}
+        />
+      )}
 
       {!activated && (
         <button
@@ -864,6 +937,7 @@ export function EmbedPlayer({
             ref={posterImgRef}
             src={posterSrc}
             alt=""
+            draggable={false}
             className="absolute inset-0 h-full w-full object-cover opacity-90 transition duration-700 group-hover:scale-[1.02] group-hover:opacity-100"
             referrerPolicy="no-referrer"
             decoding="async"
@@ -919,15 +993,6 @@ export function EmbedPlayer({
           <p className="text-sm font-semibold text-mist-50">Playback unavailable</p>
           <p className="max-w-sm text-xs leading-relaxed text-mist-400">{error}</p>
           <div className="mt-1 flex items-center gap-2">
-            <a
-              href={youtubeWatchUrl(video.youtubeId)}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/12 px-3 py-1.5 text-xs text-mist-200 transition hover:bg-white/[0.06]"
-            >
-              Watch on YouTube
-              <ExternalLinkIcon className="h-3.5 w-3.5" />
-            </a>
             <button
               type="button"
               onClick={retry}
@@ -1117,7 +1182,7 @@ export function EmbedPlayer({
                   onClick={() => toggleMenu("quality")}
                   aria-haspopup="menu"
                   aria-expanded={menu === "quality"}
-                  aria-label={`Quality, ${qualityDisplay}`}
+                  aria-label={`Quality, playing at ${qualityDisplay}`}
                   className="flex h-8 items-center gap-0.5 rounded-md px-1.5 text-[11px] font-medium text-white/85 transition hover:bg-white/10 hover:text-white"
                 >
                   {qualityDisplay}
@@ -1132,6 +1197,9 @@ export function EmbedPlayer({
                     <p className="flex items-center gap-1.5 px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-white/40">
                       <SlidersIcon className="h-3 w-3" />
                       Quality
+                      <span className="ml-auto font-mono text-[9px] normal-case tracking-normal text-white/45">
+                        {actualQuality ? qualityLabel(actualQuality) : "—"}
+                      </span>
                     </p>
                     <button
                       type="button"
@@ -1170,7 +1238,8 @@ export function EmbedPlayer({
                       </p>
                     )}
                     <p className="border-t border-white/[0.07] px-2.5 pb-1.5 pt-2 text-[10px] leading-relaxed text-white/35">
-                      Adaptive by default. YouTube may override manual quality.
+                      Playing at {actualQuality ? qualityLabel(actualQuality) : "the adaptive level"}. YouTube
+                      controls the final quality; manual selections are suggestions.
                     </p>
                   </div>
                 )}

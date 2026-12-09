@@ -181,8 +181,8 @@ runtime by the server.
 | `aspect` | `16:9`, `9:16`, `1:1`, `4:3` | Overrides the embed footprint. |
 
 When autoplay is blocked, Playframe retries muted and shows a **Tap to unmute** prompt. Speed is
-stored per browser. Quality selection is a best-effort hint; YouTube may override it with adaptive
-streaming.
+stored per browser. Quality selection is a suggestion; YouTube's adaptive player may keep its own
+level. The UI shows the level YouTube reports and says when a selection was not applied.
 
 ### Keyboard shortcuts
 
@@ -225,6 +225,24 @@ previews), with the CSP remaining the primary frame lock.
 Local development entries such as `localhost` and IP addresses also allow HTTP on any port; normal
 domains require HTTPS.
 
+### Link-copy deterrence
+
+The embed player places a transparent click shield over YouTube's iframe, disables the context menu
+on Playframe's surface, prevents text selection and image dragging, and no longer renders a
+"Watch on YouTube" link. The iframe is also removed from the tab order and hidden from assistive
+tech so keyboard users cannot reach YouTube's internal links. This blocks the usual right-click →
+"Copy video URL" flow and YouTube's own logo/context-menu links during normal use. Playback errors
+show only **Try again**.
+
+`controlsList="nodownload"` only exists on native `<video>` elements. YouTube renders its own media
+inside a cross-origin iframe, so the click shield is the equivalent control for this surface.
+
+This is deterrence, not DRM. The YouTube video id is still present in the iframe URL, the page
+source and DevTools, and the browser address bar still contains the embed URL. A determined viewer
+can extract the id; hiding it completely would mean not using YouTube's player, which is outside
+Playframe's YouTube-only model. YouTube's branding and pause overlays can still be visible — the
+shield blocks interaction with them, not their display.
+
 ## API
 
 All management endpoints require the same origin (when an `Origin` header is present) and, if
@@ -257,11 +275,13 @@ cookies are involved.
 
 ## Limitations
 
-- **Quality control is best-effort.** YouTube decides adaptive playback; `setPlaybackQuality()` is
-  a hint. The UI says so.
+- **Quality control is a suggestion.** YouTube's current adaptive/SABR player often ignores
+  `setPlaybackQuality()`, the `vq` player parameter and `suggestedQuality`; the UI shows the actual
+  level from `getPlaybackQuality()` and says when YouTube kept its own choice. Guaranteed rendition
+  control needs self-hosted HLS/DASH, not the YouTube iframe.
 - **Embedding must be allowed.** Private, removed, age-restricted, region-locked or
   embedding-disabled videos cannot be played. YouTube may also show a sign-in or bot check in some
-  networks/browser environments; the player surfaces an error and a "Watch on YouTube" link.
+  networks/browser environments; the player surfaces an error and a retry action.
 - **No DRM or downloading.** Playframe never downloads or proxies media.
 - **YouTube only.** Other sources would need a different player backend.
 - **Single-node SQLite by default.** Fine for a small self-hosted deployment. The optional Supabase

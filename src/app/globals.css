@@ -74,6 +74,13 @@
     border: 0;
   }
 
+  .pf-shield {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
   .pf-pop {
     animation: pf-pop 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   }
