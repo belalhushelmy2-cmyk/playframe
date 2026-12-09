@@ -3,6 +3,8 @@ import { AddVideoDialog } from "@/components/add-video-dialog";
 import { LogoMark } from "@/components/icons";
 
 export function SiteHeader() {
+  const authEnabled = Boolean(process.env.ADMIN_PASSWORD?.trim());
+
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-ink-950/80 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-6xl items-center gap-3 px-5">
@@ -16,8 +18,18 @@ export function SiteHeader() {
           self-hosted
         </span>
 
-        <div className="ml-auto flex items-center gap-4">
+        <div className="ml-auto flex items-center gap-3">
           <span className="hidden text-[11px] text-mist-500 md:inline">Streams via YouTube CDN</span>
+          {authEnabled ? (
+            <form action="/api/auth/logout" method="post">
+              <button
+                type="submit"
+                className="h-8 rounded-lg border border-white/10 px-2.5 text-[11px] font-medium text-mist-400 transition hover:border-white/20 hover:bg-white/[0.05] hover:text-mist-100"
+              >
+                Sign out
+              </button>
+            </form>
+          ) : null}
           <AddVideoDialog />
         </div>
       </div>

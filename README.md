@@ -108,7 +108,8 @@ adapter with Postgres.
 1. Import the repository at <https://vercel.com/new>. The framework preset is Next.js.
 2. Select Node.js 24.x and keep the default build command (`npm run build`).
 3. Add `EMBED_SECRET`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_STORAGE_BUCKET` and
-   `SUPABASE_STORAGE_PREFIX`. Add `ADMIN_PASSWORD` if the dashboard should not be public.
+   `SUPABASE_STORAGE_PREFIX`. Add `ADMIN_PASSWORD` if the dashboard should not be public, plus
+   `ADMIN_USER` and `AUTH_SECRET` if you want a custom username or a dedicated session secret.
 4. Deploy. Playback still streams directly from YouTube; Vercel only serves the player shell,
    dashboard and analytics API.
 
@@ -143,7 +144,9 @@ output mode so `npm start` works without the standalone warning.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `EMBED_SECRET` | random, persisted in `data/.embed-secret` | HMAC secret for signed links. Set it explicitly when running more than one instance or using Supabase. |
-| `ADMIN_PASSWORD` | empty (auth off) | Enables HTTP Basic auth for the dashboard and management APIs. Username: `admin`. Use HTTPS. |
+| `ADMIN_PASSWORD` | empty (auth off) | Enables the `/login` account for the dashboard and management APIs. Use HTTPS. |
+| `ADMIN_USER` | `admin` | Username for the dashboard account. |
+| `AUTH_SECRET` | fallback chain | HMAC secret for login sessions. Falls back to `EMBED_SECRET`, then `ADMIN_PASSWORD`. Set a long random value in production. |
 | `DATA_DIR` | `./data` | Directory for the SQLite database and the generated secret. |
 | `SEED_DEMO` | `true` | Seeds Big Buck Bunny when the library is empty. Set to `false` to disable. |
 | `PLAYFRAME_STORE` | auto | `sqlite` or `supabase`. Auto-detects Supabase when `SUPABASE_URL` and `SUPABASE_SECRET_KEY` are set. |
@@ -155,6 +158,20 @@ output mode so `npm start` works without the standalone warning.
 
 Copy `.env.example` to `.env.local` for local development. Environment variables are read at
 runtime by the server.
+
+### Dashboard login
+
+Set `ADMIN_PASSWORD` to enable the account (username `admin` by default, or `ADMIN_USER`). The
+dashboard then redirects to `/login`, verifies the credentials and sets a signed, `HttpOnly`,
+`SameSite=Lax` session cookie for seven days. **Sign out** is in the header. Failed attempts are
+slowed down, and only same-site `next` paths are accepted after signing in.
+
+Sessions are signed with `AUTH_SECRET` (falling back to `EMBED_SECRET`, then `ADMIN_PASSWORD`).
+Keep the signing secret stable across deploys. Rotating the signing secret signs everyone out;
+rotating only `ADMIN_PASSWORD` does not invalidate existing sessions when `EMBED_SECRET` or
+`AUTH_SECRET` is set.
+
+HTTP Basic auth with the same credentials is still accepted for scripts and `curl`.
 
 ## Using Playframe
 
@@ -246,7 +263,7 @@ shield blocks interaction with them, not their display.
 ## API
 
 All management endpoints require the same origin (when an `Origin` header is present) and, if
-`ADMIN_PASSWORD` is set, HTTP Basic auth.
+`ADMIN_PASSWORD` is set, either a signed-in dashboard session or HTTP Basic auth.
 
 | Method | Path | Body / result |
 | --- | --- | --- |

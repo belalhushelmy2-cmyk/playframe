@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { SESSION_COOKIE, authConfig, verifySessionToken } from "@/lib/auth";
 import { getVideo } from "@/lib/db";
 import { frameAncestors } from "@/lib/domains";
 
@@ -32,10 +33,17 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
+  // The login page and its handlers are the only dashboard surfaces that must
+  // stay reachable without a session.
+  if (pathname === "/login" || pathname.startsWith("/api/auth/")) return NextResponse.next();
+
   if (pathname === "/api/track") return NextResponse.next();
 
-  const password = process.env.ADMIN_PASSWORD?.trim();
-  if (!password) return NextResponse.next();
+  const config = authConfig();
+  if (!config.enabled) return NextResponse.next();
+
+  const session = verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value);
+  if (session.ok) return NextResponse.next();
 
   const authorization = request.headers.get("authorization");
   if (authorization?.startsWith("Basic ")) {
@@ -44,7 +52,7 @@ export async function proxy(request: NextRequest) {
       const separator = decoded.indexOf(":");
       const username = separator >= 0 ? decoded.slice(0, separator) : "";
       const givenPassword = separator >= 0 ? decoded.slice(separator + 1) : "";
-      if (username === "admin" && safeEqual(givenPassword, password)) {
+      if (username === config.username && safeEqual(givenPassword, config.password)) {
         return NextResponse.next();
       }
     } catch {
@@ -52,13 +60,20 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  return new NextResponse("Authentication required.", {
-    status: 401,
-    headers: {
-      "WWW-Authenticate": 'Basic realm="Playframe", charset="UTF-8"',
-      "Cache-Control": "no-store",
-    },
-  });
+  if (pathname.startsWith("/api/")) {
+    return NextResponse.json(
+      { error: "Authentication required." },
+      { status: 401, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  const loginUrl = request.nextUrl.clone();
+  loginUrl.pathname = "/login";
+  loginUrl.search = "";
+  loginUrl.searchParams.set("next", `${pathname}${request.nextUrl.search}`);
+  const redirect = NextResponse.redirect(loginUrl);
+  redirect.headers.set("Cache-Control", "no-store");
+  return redirect;
 }
 
 export const config = {
