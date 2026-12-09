@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  return NextResponse.json({ videos: listVideosWithStats(30) });
+  return NextResponse.json({ videos: await listVideosWithStats(30) });
 }
 
 export async function POST(request: Request) {
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
     return errorResponse("That does not look like a YouTube link or video ID.");
   }
 
-  const existing = findVideoByYoutubeId(youtubeId);
+  const existing = await findVideoByYoutubeId(youtubeId);
   if (existing) {
     return NextResponse.json(
       { error: "This video is already in your library.", videoId: existing.id },
@@ -38,7 +38,7 @@ export async function POST(request: Request) {
   }
 
   const meta = await fetchYoutubeMeta(youtubeId);
-  const video = createVideo({
+  const video = await createVideo({
     youtubeId,
     title: meta?.title || `YouTube video ${youtubeId}`,
     author: meta?.author || "",

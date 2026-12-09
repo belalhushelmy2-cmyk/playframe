@@ -12,7 +12,7 @@ export async function POST(request: Request, context: RouteContext) {
   if (!isSameOrigin(request)) return errorResponse("Cross-origin request rejected.", 403);
 
   const { id } = await context.params;
-  const video = getVideo(id);
+  const video = await getVideo(id);
   if (!video) return errorResponse("Video not found.", 404);
 
   let payload: unknown = {};

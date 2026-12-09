@@ -17,7 +17,7 @@ type PageProps = {
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
-  const video = getVideo(id);
+  const video = await getVideo(id);
 
   if (!video) {
     return { title: "Video not found", robots: { index: false, follow: false } };
@@ -65,7 +65,7 @@ function numberParam(value: string | string[] | undefined): number | undefined {
 export default async function EmbedPage({ params, searchParams }: PageProps) {
   const { id } = await params;
   const query = await searchParams;
-  const video = getVideo(id);
+  const video = await getVideo(id);
 
   if (!video) notFound();
 

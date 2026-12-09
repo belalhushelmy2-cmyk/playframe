@@ -13,7 +13,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   if (!isSameOrigin(request)) return errorResponse("Cross-origin request rejected.", 403);
 
   const { id } = await context.params;
-  const video = getVideo(id);
+  const video = await getVideo(id);
   if (!video) return errorResponse("Video not found.", 404);
 
   let payload: unknown;
@@ -87,7 +87,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     return errorResponse("No supported changes were provided.");
   }
 
-  const updated = updateVideo(id, patch);
+  const updated = await updateVideo(id, patch);
   if (!updated) return errorResponse("Video not found.", 404);
 
   return NextResponse.json({ video: updated });
@@ -97,7 +97,7 @@ export async function DELETE(request: Request, context: RouteContext) {
   if (!isSameOrigin(request)) return errorResponse("Cross-origin request rejected.", 403);
 
   const { id } = await context.params;
-  if (!deleteVideo(id)) return errorResponse("Video not found.", 404);
+  if (!(await deleteVideo(id))) return errorResponse("Video not found.", 404);
 
   return new NextResponse(null, { status: 204 });
 }

@@ -16,9 +16,9 @@ import { aspectInfo, formatDate, formatNumber, type VideoWithStats } from "@/lib
 
 export const dynamic = "force-dynamic";
 
-export default function HomePage() {
-  const videos = listVideosWithStats(30);
-  const stats = getOverviewStats(30);
+export default async function HomePage() {
+  const videos = await listVideosWithStats(30);
+  const stats = await getOverviewStats(30);
   const featured = videos[0] ?? null;
 
   return (

@@ -42,6 +42,6 @@ export async function POST(request: Request) {
     domain = normalizeDomain(payload.domain);
   }
 
-  recordEvent({ videoId, session, type, value, domain });
+  await recordEvent({ videoId, session, type, value, domain });
   return new NextResponse(null, { status: 204 });
 }

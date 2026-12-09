@@ -59,7 +59,64 @@ npm start
 ```
 
 The app writes to `./data` by default: `playframe.db` plus an auto-generated `.embed-secret`.
-Persist and back up that directory.
+Persist and back up that directory. Serverless hosts need the Supabase Storage backend below.
+
+## Supabase Storage (serverless)
+
+SQLite lives on local disk, which is ephemeral on serverless hosts. For Vercel, Playframe can keep
+its library and analytics in two JSON documents in a private Supabase Storage bucket instead.
+
+1. Create a **private** bucket named `playframe` in Supabase (Storage → New bucket, Public off).
+   From a shell:
+
+   ```bash
+   curl -X POST "$SUPABASE_URL/storage/v1/bucket" \
+     -H "apikey: $SUPABASE_SECRET_KEY" \
+     -H "Authorization: Bearer $SUPABASE_SECRET_KEY" \
+     -H "content-type: application/json" \
+     -d '{"id":"playframe","name":"playframe","public":false}'
+   ```
+
+2. Set the backend variables:
+
+   ```bash
+   SUPABASE_URL=https://<project>.supabase.co
+   SUPABASE_SECRET_KEY=sb_secret_...
+   SUPABASE_STORAGE_BUCKET=playframe
+   SUPABASE_STORAGE_PREFIX=state
+   EMBED_SECRET=<a long random string>
+   ```
+
+   Setting `SUPABASE_URL` and `SUPABASE_SECRET_KEY` switches the backend automatically. Use
+   `PLAYFRAME_STORE=sqlite` to force the local database instead.
+
+3. Keep `SUPABASE_SECRET_KEY` server-side only — never rename it to `NEXT_PUBLIC_*` and never ship
+   it to the browser. The bucket stays private; Playframe reads and writes it from route handlers
+   and Server Components.
+
+`EMBED_SECRET` is required on multi-instance/serverless deployments. Without it each instance
+would generate its own signing secret and previously issued embed links would stop validating.
+
+The documents live at `state/videos.json` and `state/events.json` (override with
+`SUPABASE_STORAGE_PREFIX`). Writes are read-modify-write with last-write-wins semantics, reads are
+cached in-process for two seconds, and analytics are capped at the newest 5,000 events / 120 days.
+That is a good fit for a demo or small library; for heavier multi-tenant use, replace the storage
+adapter with Postgres.
+
+## Deploy on Vercel
+
+1. Import the repository at <https://vercel.com/new>. The framework preset is Next.js.
+2. Select Node.js 24.x and keep the default build command (`npm run build`).
+3. Add `EMBED_SECRET`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, `SUPABASE_STORAGE_BUCKET` and
+   `SUPABASE_STORAGE_PREFIX`. Add `ADMIN_PASSWORD` if the dashboard should not be public.
+4. Deploy. Playback still streams directly from YouTube; Vercel only serves the player shell,
+   dashboard and analytics API.
+
+Or with the CLI:
+
+```bash
+npx vercel --prod
+```
 
 ## Docker
 
@@ -85,10 +142,15 @@ output mode so `npm start` works without the standalone warning.
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `EMBED_SECRET` | random, persisted in `data/.embed-secret` | HMAC secret for signed links. Set it explicitly when running more than one instance. |
+| `EMBED_SECRET` | random, persisted in `data/.embed-secret` | HMAC secret for signed links. Set it explicitly when running more than one instance or using Supabase. |
 | `ADMIN_PASSWORD` | empty (auth off) | Enables HTTP Basic auth for the dashboard and management APIs. Username: `admin`. Use HTTPS. |
 | `DATA_DIR` | `./data` | Directory for the SQLite database and the generated secret. |
 | `SEED_DEMO` | `true` | Seeds Big Buck Bunny when the library is empty. Set to `false` to disable. |
+| `PLAYFRAME_STORE` | auto | `sqlite` or `supabase`. Auto-detects Supabase when `SUPABASE_URL` and `SUPABASE_SECRET_KEY` are set. |
+| `SUPABASE_URL` | empty | Supabase project URL for the Storage backend. |
+| `SUPABASE_SECRET_KEY` | empty | Server-only Supabase secret key. Never expose it to the client. |
+| `SUPABASE_STORAGE_BUCKET` | `playframe` | Private bucket that holds the library and analytics documents. |
+| `SUPABASE_STORAGE_PREFIX` | `state` | Folder inside the bucket for `videos.json` and `events.json`. |
 | `PORT` / `HOSTNAME` | Next.js defaults | Standard Next.js server settings. The Docker image sets `3000` and `0.0.0.0`. |
 
 Copy `.env.example` to `.env.local` for local development. Environment variables are read at
@@ -202,8 +264,9 @@ cookies are involved.
   networks/browser environments; the player surfaces an error and a "Watch on YouTube" link.
 - **No DRM or downloading.** Playframe never downloads or proxies media.
 - **YouTube only.** Other sources would need a different player backend.
-- **Single-node SQLite.** Fine for a small self-hosted deployment. For horizontal scaling, replace
-  the storage layer with a shared database.
+- **Single-node SQLite by default.** Fine for a small self-hosted deployment. The optional Supabase
+  Storage backend uses two JSON documents with last-write-wins writes; it is intended for small
+  libraries and demos, not high-concurrency analytics. For that, plug in Postgres.
 
 ## Development
 

@@ -26,16 +26,16 @@ type PageProps = { params: Promise<{ id: string }> };
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
   const { id } = await params;
-  const video = getVideo(id);
+  const video = await getVideo(id);
   return { title: video ? video.title : "Video not found" };
 }
 
 export default async function VideoPage({ params }: PageProps) {
   const { id } = await params;
-  const video = getVideo(id);
+  const video = await getVideo(id);
   if (!video) notFound();
 
-  const stats = getVideoStats(video.id, 30);
+  const stats = await getVideoStats(video.id, 30);
   const info = aspectInfo(video.aspect);
 
   return (

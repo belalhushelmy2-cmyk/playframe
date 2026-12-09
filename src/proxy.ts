@@ -9,7 +9,7 @@ function safeEqual(given: string, expected: string): boolean {
   return timingSafeEqual(a, b);
 }
 
-export function proxy(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   if (pathname.startsWith("/embed/")) {
@@ -20,7 +20,7 @@ export function proxy(request: NextRequest) {
 
     const id = pathname.split("/")[2] ?? "";
     try {
-      const video = id ? getVideo(decodeURIComponent(id)) : null;
+      const video = id ? await getVideo(decodeURIComponent(id)) : null;
       if (video) {
         const csp = frameAncestors(video.allowDomains);
         if (csp) response.headers.set("Content-Security-Policy", csp);
