@@ -902,7 +902,7 @@ export function EmbedPlayer({
 
       {activated && (
         <div
-          className={`pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/70 via-black/25 to-transparent px-4 pb-10 pt-4 transition-opacity duration-200 ${
+          className={`pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black via-black/50 to-transparent px-4 pb-10 pt-4 transition-opacity duration-200 ${
             showControls && !error ? "opacity-100" : "opacity-0"
           }`}
         >
@@ -999,7 +999,7 @@ export function EmbedPlayer({
 
       {activated && !error && (
         <div
-          className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/90 via-black/55 to-transparent px-2.5 pb-2 pt-12 transition-opacity duration-200 ${
+          className={`absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black via-black/80 to-transparent px-2.5 pb-2 pt-12 transition-opacity duration-200 ${
             showBar ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
           }`}
         >
