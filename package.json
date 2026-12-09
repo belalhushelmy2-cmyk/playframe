@@ -5,7 +5,7 @@
   "description": "Self-hosted, open-source video embeds powered by YouTube's CDN.",
   "license": "MIT",
   "engines": {
-    "node": ">=24.0.0"
+    "node": "24.x"
   },
   "scripts": {
     "dev": "next dev",
