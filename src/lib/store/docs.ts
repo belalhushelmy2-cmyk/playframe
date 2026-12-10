@@ -13,6 +13,7 @@ export function seedVideo(): Video {
   return {
     id: newId(),
     ownerId: "",
+    source: "youtube",
     youtubeId: DEMO_YOUTUBE_ID,
     title: "Big Buck Bunny",
     author: "Blender Foundation",
@@ -64,6 +65,7 @@ export function normalizeVideo(raw: unknown): Video | null {
   return {
     id,
     ownerId: text(row.ownerId).trim(),
+    source: text(row.source).trim() === "dailymotion" ? "dailymotion" : "youtube",
     youtubeId,
     title: text(row.title).trim() || `YouTube video ${youtubeId}`,
     author: text(row.author).trim(),

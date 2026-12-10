@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { ShieldIcon } from "@/components/icons";
 import { EmbedPlayer } from "@/components/player/embed-player";
+import { DailymotionPlayer } from "@/components/player/dailymotion-player";
 import { getVideo } from "@/lib/db";
 import { isDomainAllowed } from "@/lib/domains";
 import { verifyEmbedToken } from "@/lib/token";
@@ -129,12 +130,21 @@ export default async function EmbedPage({ params, searchParams }: PageProps) {
           aspectRatio: String(info.ratio),
         }}
       >
-        <EmbedPlayer
-          video={video}
-          overrides={overrides}
-          sourceDomain={refererHost}
-          className="h-full w-full"
-        />
+        {video.source === "dailymotion" ? (
+          <DailymotionPlayer
+            video={video}
+            overrides={overrides}
+            sourceDomain={refererHost}
+            className="h-full w-full"
+          />
+        ) : (
+          <EmbedPlayer
+            video={video}
+            overrides={overrides}
+            sourceDomain={refererHost}
+            className="h-full w-full"
+          />
+        )}
       </div>
     </main>
   );

@@ -300,7 +300,9 @@ cookies are involved.
   embedding-disabled videos cannot be played. YouTube may also show a sign-in or bot check in some
   networks/browser environments; the player surfaces an error and a retry action.
 - **No DRM or downloading.** Playframe never downloads or proxies media.
-- **YouTube only.** Other sources would need a different player backend.
+- **YouTube and DailyMotion.** Other sources would need a different player backend. DailyMotion embeds use
+  DailyMotion's native controls (no Playframe chrome) and may be geo- or referer-restricted; expect
+  "Forbidden" errors in some regions/networks.
 - **Single-node SQLite by default.** Fine for a small self-hosted deployment. The optional Supabase
   Storage backend uses two JSON documents with last-write-wins writes; it is intended for small
   libraries and demos, not high-concurrency analytics. For that, plug in Postgres.

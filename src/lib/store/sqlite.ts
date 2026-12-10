@@ -26,6 +26,7 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS videos (
     id TEXT PRIMARY KEY,
     owner_id TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'youtube',
     youtube_id TEXT NOT NULL,
     title TEXT NOT NULL,
     author TEXT NOT NULL DEFAULT '',
@@ -77,6 +78,9 @@ function ensureColumns(database: DatabaseSync): void {
   if (!names.has("owner_id")) {
     database.exec("ALTER TABLE videos ADD COLUMN owner_id TEXT NOT NULL DEFAULT ''");
   }
+  if (!names.has("source")) {
+    database.exec("ALTER TABLE videos ADD COLUMN source TEXT NOT NULL DEFAULT 'youtube'");
+  }
 }
 
 function db(): DatabaseSync {
@@ -113,6 +117,7 @@ function mapVideo(row: Row): Video {
   return {
     id: String(row.id ?? ""),
     ownerId: String(row.owner_id ?? ""),
+    source: row.source === "dailymotion" ? "dailymotion" : "youtube",
     youtubeId,
     title: String(row.title ?? ""),
     author: String(row.author ?? ""),
@@ -188,8 +193,8 @@ function findVideoByYoutubeIdSync(youtubeId: string, ownerId?: string): Video | 
 function createVideoSync(input: CreateVideoInput): Video {
   const database = db();
   const statement = database.prepare(
-    `INSERT INTO videos (id, owner_id, youtube_id, title, author, poster, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO videos (id, owner_id, source, youtube_id, title, author, poster, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -198,10 +203,13 @@ function createVideoSync(input: CreateVideoInput): Video {
       statement.run(
         id,
         input.ownerId,
+        input.source,
         input.youtubeId,
         input.title,
         input.author,
-        youtubeThumbnail(input.youtubeId),
+        input.source === "dailymotion"
+          ? `https://www.dailymotion.com/thumbnail/video/${encodeURIComponent(input.youtubeId)}`
+          : youtubeThumbnail(input.youtubeId),
         new Date().toISOString(),
       );
       const created = getVideoSync(id);

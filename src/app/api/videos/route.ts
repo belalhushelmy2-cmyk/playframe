@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { createVideo, findVideoByYoutubeId, listVideosWithStats } from "@/lib/db";
 import { apiUser } from "@/lib/session";
 import { errorResponse, isRecord, isSameOrigin } from "@/lib/http";
-import { fetchYoutubeMeta, parseVideoId } from "@/lib/youtube";
+import { fetchDailymotionMeta, fetchYoutubeMeta, parseVideoSource } from "@/lib/youtube";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -31,24 +31,29 @@ export async function POST(request: Request) {
     return errorResponse("Send a YouTube URL in the url field.");
   }
 
-  const youtubeId = parseVideoId(payload.url);
-  if (!youtubeId) {
-    return errorResponse("That does not look like a YouTube link or video ID.");
+  const parsed = parseVideoSource(payload.url);
+  if (!parsed) {
+    return errorResponse("That does not look like a YouTube or DailyMotion link or video ID.");
   }
 
-  const existing = await findVideoByYoutubeId(youtubeId, user.id);
-  if (existing) {
+  const existing = await findVideoByYoutubeId(parsed.id, user.id);
+  if (existing && existing.source === parsed.source) {
     return NextResponse.json(
       { error: "This video is already in your library.", videoId: existing.id },
       { status: 409 },
     );
   }
 
-  const meta = await fetchYoutubeMeta(youtubeId);
+  const meta =
+    parsed.source === "dailymotion"
+      ? await fetchDailymotionMeta(parsed.id)
+      : await fetchYoutubeMeta(parsed.id);
+
   const video = await createVideo({
     ownerId: user.id,
-    youtubeId,
-    title: meta?.title || `YouTube video ${youtubeId}`,
+    source: parsed.source,
+    youtubeId: parsed.id,
+    title: meta?.title || `${parsed.source === "dailymotion" ? "DailyMotion" : "YouTube"} video ${parsed.id}`,
     author: meta?.author || "",
   });
 

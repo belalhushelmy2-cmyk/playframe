@@ -14,12 +14,13 @@ import {
   ShieldIcon,
 } from "@/components/icons";
 import { EmbedPlayer } from "@/components/player/embed-player";
+import { DailymotionPlayer } from "@/components/player/dailymotion-player";
 import { SettingsForm } from "@/components/settings-form";
 import { SiteFooter, SiteHeader } from "@/components/site-header";
 import { getVideo, getVideoStats } from "@/lib/db";
 import { requireUser } from "@/lib/session";
 import { aspectInfo, formatDate, formatTime } from "@/lib/video";
-import { youtubeWatchUrl } from "@/lib/youtube";
+import { dailymotionWatchUrl, youtubeWatchUrl } from "@/lib/youtube";
 
 export const dynamic = "force-dynamic";
 
@@ -71,13 +72,13 @@ export default async function VideoPage({ params }: PageProps) {
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <a
-              href={youtubeWatchUrl(video.youtubeId)}
+              href={video.source === "dailymotion" ? dailymotionWatchUrl(video.youtubeId) : youtubeWatchUrl(video.youtubeId)}
               target="_blank"
               rel="noreferrer"
               className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.02] px-3.5 text-xs font-medium text-mist-200 transition hover:border-white/20 hover:bg-white/[0.06]"
             >
               <ExternalLinkIcon className="h-3.5 w-3.5 text-mist-500" />
-              YouTube
+              {video.source === "dailymotion" ? "DailyMotion" : "YouTube"}
             </a>
             <a
               href="#embed"
@@ -108,13 +109,23 @@ export default async function VideoPage({ params }: PageProps) {
                     aspectRatio: String(info.ratio),
                   }}
                 >
-                  <EmbedPlayer
-                    video={video}
-                    overrides={{ autoplay: false }}
-                    track={false}
-                    keyboard
-                    className="h-full w-full"
-                  />
+                  {video.source === "dailymotion" ? (
+                    <DailymotionPlayer
+                      video={video}
+                      overrides={{ autoplay: false }}
+                      track={false}
+                      keyboard
+                      className="h-full w-full"
+                    />
+                  ) : (
+                    <EmbedPlayer
+                      video={video}
+                      overrides={{ autoplay: false }}
+                      track={false}
+                      keyboard
+                      className="h-full w-full"
+                    />
+                  )}
                 </div>
               </div>
 

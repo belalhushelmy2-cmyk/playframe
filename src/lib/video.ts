@@ -58,6 +58,7 @@ export function aspectInfo(value: string): AspectInfo {
 export type Video = {
   id: string;
   ownerId: string;
+  source: "youtube" | "dailymotion";
   youtubeId: string;
   title: string;
   author: string;

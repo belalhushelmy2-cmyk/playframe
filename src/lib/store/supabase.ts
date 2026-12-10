@@ -282,14 +282,18 @@ function withLock<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
-function makeVideo(input: { ownerId: string; youtubeId: string; title: string; author: string }): Video {
+function makeVideo(input: { ownerId: string; source: "youtube" | "dailymotion"; youtubeId: string; title: string; author: string }): Video {
   return {
     id: "",
     ownerId: input.ownerId,
+    source: input.source,
     youtubeId: input.youtubeId,
     title: input.title,
     author: input.author,
-    poster: youtubeThumbnail(input.youtubeId),
+    poster:
+      input.source === "dailymotion"
+        ? `https://www.dailymotion.com/thumbnail/video/${encodeURIComponent(input.youtubeId)}`
+        : youtubeThumbnail(input.youtubeId),
     startAt: 0,
     aspect: "16:9",
     autoplay: false,
@@ -304,7 +308,7 @@ function makeVideo(input: { ownerId: string; youtubeId: string; title: string; a
   };
 }
 
-async function createVideo(input: { ownerId: string; youtubeId: string; title: string; author: string }): Promise<Video> {
+async function createVideo(input: { ownerId: string; source: "youtube" | "dailymotion"; youtubeId: string; title: string; author: string }): Promise<Video> {
   return withLock(async () => {
     const videos = await readVideos(true);
     const used = new Set(videos.map((video) => video.id));

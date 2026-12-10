@@ -61,6 +61,27 @@ const QUALITY_LABELS: Record<string, string> = {
 
 let apiPromise: Promise<YTNamespace> | null = null;
 
+let dmPromise: Promise<any> | null = null;
+function loadDailymotionApi(): Promise<any> {
+  if (typeof window === "undefined") return Promise.reject(new Error("no window"));
+  if ((window as any).DM) return Promise.resolve((window as any).DM);
+  if (dmPromise) return dmPromise;
+
+  dmPromise = new Promise<any>((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://api.dmcdn.net/all.js";
+    script.async = true;
+    script.onload = () => {
+      if ((window as any).DM) resolve((window as any).DM);
+      else reject(new Error("DailyMotion SDK did not load."));
+    };
+    script.onerror = () => reject(new Error("Could not load the DailyMotion player."));
+    document.head.appendChild(script);
+  });
+
+  return dmPromise;
+}
+
 function loadYouTubeApi(): Promise<YTNamespace> {
   if (typeof window === "undefined") return Promise.reject(new Error("No browser"));
   if (window.YT?.Player) return Promise.resolve(window.YT);
@@ -155,6 +176,7 @@ function sessionId(): string {
 }
 
 function qualityLabel(quality: string): string {
+  if (/^\d+$/.test(quality)) return `${quality}p`;
   return QUALITY_LABELS[quality] ?? quality.toUpperCase();
 }
 
@@ -167,6 +189,9 @@ function orderQualities(levels: string[]): string[] {
     ),
   );
   return unique.sort((a, b) => {
+    const an = Number(a);
+    const bn = Number(b);
+    if (Number.isFinite(an) && Number.isFinite(bn)) return bn - an; // high to low
     const ai = QUALITY_ORDER.indexOf(a);
     const bi = QUALITY_ORDER.indexOf(b);
     if (ai === -1 && bi === -1) return a.localeCompare(b);
@@ -209,7 +234,7 @@ export function EmbedPlayer({
   const wrapRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const menuBarRef = useRef<HTMLDivElement>(null);
-  const playerRef = useRef<YTPlayerLike | null>(null);
+  const playerRef = useRef<any>(null);
   const startPromiseRef = useRef<Promise<void> | null>(null);
   const hideTimer = useRef<number | null>(null);
   const retryTimer = useRef<number | null>(null);
@@ -294,7 +319,13 @@ export function EmbedPlayer({
     const player = playerRef.current;
     if (!player) return;
     try {
-      setQualities(orderQualities(player.getAvailableQualityLevels()));
+      const levels =
+        typeof player.getAvailableQualityLevels === "function"
+          ? player.getAvailableQualityLevels()
+          : Array.isArray(player.qualities)
+            ? player.qualities
+            : [];
+      setQualities(orderQualities(levels));
     } catch {
       // Some embeds never expose levels.
     }
@@ -323,6 +354,134 @@ export function EmbedPlayer({
 
     const promise = (async () => {
       try {
+        if (video.source === "dailymotion") {
+          const DM = await loadDailymotionApi();
+          const host = hostRef.current;
+          if (!host || !host.isConnected || playerRef.current) return;
+
+          const mount = document.createElement("div");
+          host.replaceChildren(mount);
+
+          const player = new DM.player(mount, {
+            video: video.youtubeId,
+            width: "100%",
+            height: "100%",
+            params: {
+              autoplay: true,
+              mute: initiallyMuted,
+              controls: false,
+              "queue-enable": false,
+              "sharing-enable": false,
+              "ui-logo": false,
+            },
+          });
+
+          playerRef.current = player;
+
+          await new Promise<void>((resolve) => {
+            let settled = false;
+            const finish = () => {
+              if (settled) return;
+              settled = true;
+              resolve();
+            };
+            try {
+              player.addEventListener("apiready", finish);
+            } catch {
+              // Ignore.
+            }
+            window.setTimeout(finish, 8000);
+          });
+
+          setPhase("ready");
+
+          try {
+            const storedVolume = readStoredVolume();
+            setVolume(storedVolume);
+            player.setVolume(Math.round(storedVolume * 100));
+
+            const storedRate = readStoredRate();
+            setRate(storedRate);
+            if (typeof player.setPlaybackSpeed === "function") player.setPlaybackSpeed(storedRate);
+            else if ("playbackSpeed" in player) player.playbackSpeed = storedRate;
+
+            if (initiallyMuted) player.setMuted(true);
+            else player.setMuted(false);
+            setMuted(initiallyMuted);
+
+            if (startAt > 0) player.seek(startAt);
+            player.play();
+            refreshQualities();
+          } catch {
+            // Keep going.
+          }
+
+          player.addEventListener("play", () => {
+            if (retryTimer.current) window.clearTimeout(retryTimer.current);
+            if (gestureTimer.current) window.clearTimeout(gestureTimer.current);
+            setPlaying(true);
+            setBuffering(false);
+            setEnded(false);
+            setNeedsGesture(false);
+            setPhase("ready");
+            if (!playTracked.current) {
+              playTracked.current = true;
+              sendEvent("play");
+            }
+            refreshQualities();
+          });
+
+          player.addEventListener("pause", () => {
+            setPlaying(false);
+            setBuffering(false);
+            setShowControls(true);
+          });
+
+          player.addEventListener("waiting", () => setBuffering(true));
+          player.addEventListener("playing", () => setBuffering(false));
+          player.addEventListener("seeked", () => setBuffering(false));
+
+          player.addEventListener("ended", () => {
+            setPlaying(false);
+            setBuffering(false);
+            setEnded(true);
+            setShowControls(true);
+            markMilestone(100);
+            refreshQualities();
+          });
+
+          player.addEventListener("error", () => {
+            setError("The DailyMotion player could not load this video.");
+            setPhase("error");
+            setBuffering(false);
+            setPlaying(false);
+            setNeedsGesture(false);
+          });
+
+          retryTimer.current = window.setTimeout(() => {
+            try {
+              if (player.paused && !player.ended) {
+                player.setMuted(true);
+                setMuted(true);
+                setAutoMuted(true);
+                player.play();
+
+                gestureTimer.current = window.setTimeout(() => {
+                  try {
+                    if (player.paused && !player.ended) setNeedsGesture(true);
+                  } catch {
+                    // Ignore.
+                  }
+                }, 1500);
+              }
+            } catch {
+              // Ignore.
+            }
+          }, 1800);
+
+          return;
+        }
+
         const YT = await loadYouTubeApi();
         const host = hostRef.current;
         if (!host || !host.isConnected || playerRef.current) return;
@@ -443,7 +602,7 @@ export function EmbedPlayer({
         });
       } catch {
         if (hostRef.current?.isConnected) {
-          setError("The YouTube player could not load. Check your connection or content blocker and try again.");
+          setError("The player could not load. Check your connection or content blocker and try again.");
           setPhase("error");
         }
       }
@@ -516,7 +675,11 @@ export function EmbedPlayer({
     if (!img || !img.complete || img.naturalWidth === 0) return;
     if (img.naturalWidth <= 120 && !posterFallback.current) {
       posterFallback.current = true;
-      setPosterSrc(youtubeThumbnail(video.youtubeId, "hqdefault"));
+      setPosterSrc(
+        video.source === "dailymotion"
+          ? `https://www.dailymotion.com/thumbnail/video/${encodeURIComponent(video.youtubeId)}`
+          : youtubeThumbnail(video.youtubeId, "hqdefault"),
+      );
     }
   }, [posterSrc, video.youtubeId]);
 
@@ -526,13 +689,19 @@ export function EmbedPlayer({
       const player = playerRef.current;
       if (!player) return;
       try {
-        const current = player.getCurrentTime();
-        const total = player.getDuration();
+        const current = typeof player.getCurrentTime === "function" ? player.getCurrentTime() : player.currentTime;
+        const total = typeof player.getDuration === "function" ? player.getDuration() : player.duration;
         if (Number.isFinite(current)) setTime(current);
         if (Number.isFinite(total)) setDuration(total);
-        const fraction = player.getVideoLoadedFraction();
+        const fraction =
+          typeof player.getVideoLoadedFraction === "function"
+            ? player.getVideoLoadedFraction()
+            : typeof player.bufferedTime === "number"
+              ? player.bufferedTime
+              : loaded;
         if (Number.isFinite(fraction)) setLoaded(clamp(fraction, 0, 1));
-        const actual = player.getPlaybackQuality();
+        const actual =
+          typeof player.getPlaybackQuality === "function" ? player.getPlaybackQuality() : player.quality;
         if (typeof actual === "string" && actual && actual !== "unknown") setActualQuality(actual);
 
         if (total > 0 && current > 0) {
@@ -735,7 +904,11 @@ export function EmbedPlayer({
     setMenu(null);
     storeValue("pf:rate", String(next));
     try {
-      playerRef.current?.setPlaybackRate(next);
+      const player = playerRef.current;
+      if (!player) return;
+      if (typeof player.setPlaybackRate === "function") player.setPlaybackRate(next);
+      else if (typeof player.setPlaybackSpeed === "function") player.setPlaybackSpeed(next);
+      else if ("playbackSpeed" in player) player.playbackSpeed = next;
     } catch {
       // Ignore.
     }
@@ -747,15 +920,26 @@ export function EmbedPlayer({
       setMenu(null);
       if (qualityTimer.current) window.clearTimeout(qualityTimer.current);
       try {
-        playerRef.current?.setPlaybackQuality(next === "auto" ? "default" : next);
+        const player = playerRef.current;
+        if (!player) return;
+        if (typeof player.setPlaybackQuality === "function") {
+          player.setPlaybackQuality(next === "auto" ? "default" : next);
+        } else if (next !== "auto") {
+          if (typeof player.setQuality === "function") player.setQuality(next);
+          else if ("quality" in player) player.quality = next;
+        }
       } catch {
-        // The IFrame API treats manual quality as a hint.
+        // The player treats manual quality as a hint.
       }
       if (next !== "auto") {
         qualityTimer.current = window.setTimeout(() => {
           qualityTimer.current = null;
           try {
-            const actual = playerRef.current?.getPlaybackQuality();
+            const player = playerRef.current;
+            const actual =
+              typeof player?.getPlaybackQuality === "function"
+                ? player.getPlaybackQuality()
+                : player?.quality;
             if (actual && actual !== "unknown" && actual !== next) {
               showToast(`Still at ${qualityLabel(actual)}`);
             }
@@ -946,13 +1130,21 @@ export function EmbedPlayer({
               // A missing maxresdefault comes back as a 120x90 placeholder.
               if (event.currentTarget.naturalWidth <= 120) {
                 posterFallback.current = true;
-                setPosterSrc(youtubeThumbnail(video.youtubeId, "hqdefault"));
+                setPosterSrc(
+        video.source === "dailymotion"
+          ? `https://www.dailymotion.com/thumbnail/video/${encodeURIComponent(video.youtubeId)}`
+          : youtubeThumbnail(video.youtubeId, "hqdefault"),
+      );
               }
             }}
             onError={() => {
               if (posterFallback.current) return;
               posterFallback.current = true;
-              setPosterSrc(youtubeThumbnail(video.youtubeId, "hqdefault"));
+              setPosterSrc(
+        video.source === "dailymotion"
+          ? `https://www.dailymotion.com/thumbnail/video/${encodeURIComponent(video.youtubeId)}`
+          : youtubeThumbnail(video.youtubeId, "hqdefault"),
+      );
             }}
           />
           <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/15" />

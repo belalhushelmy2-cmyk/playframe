@@ -37,6 +37,7 @@ export type OverviewStats = {
 
 export type CreateVideoInput = {
   ownerId: string;
+  source: "youtube" | "dailymotion";
   youtubeId: string;
   title: string;
   author: string;
